@@ -1,0 +1,408 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'lang',
+          'newsRegion',
+          'theme',
+          'effects',
+          'hwLevel',
+          'hwStyle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoUrl',
+          'lang',
+          'newsRegion',
+          'theme',
+          'effects',
+          'hwLevel',
+          'hwStyle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.lang in ['en', 'hi', 'ne']
+        && data.newsRegion in ['nepal', 'india', 'world']
+        && data.theme in ['system', 'light', 'dark']
+        && data.effects in ['full', 'light', 'off']
+        && data.hwLevel in ['5-8', '9-10', '11-12', 'college']
+        && data.hwStyle in ['full', 'hint']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserChat(data, userId, chatId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'mode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'mode', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == chatId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.mode in ['chat', 'homework', 'classwork', 'image', 'video', 'animate', 'tasks']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSourcesList(sources) {
+      return sources is list
+        && sources.size() <= 12
+        && (sources.size() == 0 || sources[0] is map);
+    }
+
+    function isValidUserMessage(data, userId, chatId, messageId) {
+      return data.keys().hasAll(['id', 'ownerId', 'chatId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'chatId',
+          'role',
+          'content',
+          'offTopic',
+          'sources',
+          'imageId',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.chatId)
+        && data.chatId == chatId
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() <= 20000
+        && (!('offTopic' in data) || data.offTopic is bool)
+        && (!('sources' in data) || isValidSourcesList(data.sources))
+        && (!('imageId' in data) || isValidId(data.imageId))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVideoAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'freeQuotaTotal',
+          'creditsRemainingSeconds',
+          'byokProvider',
+          'byokStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'freeQuotaTotal',
+          'creditsRemainingSeconds',
+          'byokProvider',
+          'byokEncryptedKey',
+          'byokIv',
+          'byokAuthTag',
+          'byokKeyLast4',
+          'byokStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.freeQuotaTotal is number
+        && data.freeQuotaTotal == 105
+        && data.creditsRemainingSeconds is number
+        && data.creditsRemainingSeconds >= 0
+        && data.creditsRemainingSeconds <= 105
+        && data.byokProvider in ['none', 'minimax', 'fal']
+        && data.byokStatus in ['none', 'active', 'invalid']
+        && (!('byokEncryptedKey' in data) || (data.byokEncryptedKey is string && data.byokEncryptedKey.size() <= 2048))
+        && (!('byokIv' in data) || (data.byokIv is string && data.byokIv.size() <= 128))
+        && (!('byokAuthTag' in data) || (data.byokAuthTag is string && data.byokAuthTag.size() <= 128))
+        && (!('byokKeyLast4' in data) || (data.byokKeyLast4 is string && data.byokKeyLast4.size() <= 8))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemoryState(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'enabled',
+          'activeMood',
+          'repliesInMood',
+          'emotionTimeline',
+          'memories',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'enabled',
+          'activeMood',
+          'repliesInMood',
+          'emotionTimeline',
+          'memories',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.enabled is bool
+        && data.activeMood in [
+          'neutral',
+          'calm',
+          'curious',
+          'excited',
+          'stressed',
+          'frustrated',
+          'sad',
+          'tired',
+          'proud'
+        ]
+        && data.repliesInMood is number
+        && data.repliesInMood >= 0
+        && data.repliesInMood <= 9999
+        && data.emotionTimeline is list
+        && data.emotionTimeline.size() <= 30
+        && (data.emotionTimeline.size() == 0 || data.emotionTimeline[0] is map)
+        && data.memories is list
+        && data.memories.size() <= 40
+        && (data.memories.size() == 0 || data.memories[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      // PII isolated to owner only; listing /users is strictly denied
+      allow get: if isValidId(userId) && isOwner(userId) && isVerified();
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoUrl',
+          'lang',
+          'newsRegion',
+          'theme',
+          'effects',
+          'hwLevel',
+          'hwStyle',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId) && isVerified();
+
+      // Private per-user MiniMax H3 video quota (105s starter allowance) and encrypted BYOK record
+      match /videoAccount/{docId} {
+        allow get: if isValidId(userId) && docId == 'config' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isValidId(userId)
+          && docId == 'config'
+          && isOwner(userId)
+          && isValidVideoAccount(incoming(), userId)
+          && incoming().creditsRemainingSeconds == 105
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId)
+          && docId == 'config'
+          && isOwner(userId)
+          && isValidVideoAccount(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().freeQuotaTotal == existing().freeQuotaTotal
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          // Free quota seconds can only decrease monotonically (never self-refunded)
+          && incoming().creditsRemainingSeconds <= existing().creditsRemainingSeconds
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'creditsRemainingSeconds',
+            'byokProvider',
+            'byokEncryptedKey',
+            'byokIv',
+            'byokAuthTag',
+            'byokKeyLast4',
+            'byokStatus',
+            'updatedAt'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // Private per-user emotional mood timeline and memory mirror state
+      match /memory/{docId} {
+        allow get: if isValidId(userId) && docId == 'state' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isValidId(userId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidMemoryState(incoming(), userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidMemoryState(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabled',
+            'activeMood',
+            'repliesInMood',
+            'emotionTimeline',
+            'memories',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && docId == 'state' && isOwner(userId);
+      }
+
+      match /chats/{chatId} {
+        allow get: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId)
+          && isVerified()
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && isVerified()
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidUserChat(incoming(), userId, chatId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidUserChat(incoming(), userId, chatId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mode', 'updatedAt']);
+
+        allow delete: if isValidId(userId)
+          && isValidId(chatId)
+          && isOwner(userId)
+          && isVerified()
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        match /messages/{messageId} {
+          allow get: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isVerified()
+            && (resource == null || existing().ownerId == request.auth.uid);
+
+          allow list: if isValidId(userId)
+            && isValidId(chatId)
+            && isOwner(userId)
+            && isVerified()
+            && existing().ownerId == request.auth.uid;
+
+          allow create: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isVerified()
+            && isValidUserMessage(incoming(), userId, chatId, messageId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId))
+            && get(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.ownerId == request.auth.uid;
+
+          allow update: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isVerified()
+            && isValidUserMessage(incoming(), userId, chatId, messageId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().chatId == existing().chatId
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'content',
+              'offTopic',
+              'sources',
+              'imageId'
+            ]);
+
+          allow delete: if isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isVerified()
+            && (resource == null || existing().ownerId == request.auth.uid);
+        }
+      }
+    }
+  }
+}

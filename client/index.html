@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AUREX</title>
+    <meta name="description" content="AUREX — Obsidian-glass multilingual AI assistant for phones, built as a fast installable PWA with streaming replies, media understanding, and live connectors." />
+    <meta property="og:title" content="AUREX" />
+    <meta property="og:description" content="AUREX — Obsidian-glass multilingual AI assistant for phones, built as a fast installable PWA with streaming replies, media understanding, and live connectors." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#08080B" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="AUREX" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />
+    <script>
+      (function () {
+        window.__bip = null;
+        window.addEventListener('beforeinstallprompt', function (e) {
+          e.preventDefault();
+          window.__bip = e;
+          window.dispatchEvent(new CustomEvent('opex-bip-ready'));
+        });
+        try {
+          var pref = localStorage.getItem('opex_theme') || 'dark';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', isDark);
+
+          var eff = localStorage.getItem('opex_effects');
+          if (eff !== 'full' && eff !== 'light' && eff !== 'off') {
+            var mem = navigator.deviceMemory;
+            var cores = navigator.hardwareConcurrency;
+            eff = ((typeof mem === 'number' && mem > 0 && mem <= 3) || (typeof cores === 'number' && cores > 0 && cores <= 4))
+              ? 'light'
+              : 'full';
+          }
+          document.documentElement.setAttribute('data-effects', eff);
+
+          var acc = localStorage.getItem('opex_accent');
+          if (acc !== 'ocean' && acc !== 'emerald' && acc !== 'violet' && acc !== 'amber' && acc !== 'rose') {
+            acc = 'ocean';
+          }
+          document.documentElement.setAttribute('data-accent', acc);
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

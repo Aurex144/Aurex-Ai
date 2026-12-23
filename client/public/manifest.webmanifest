@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "AUREX",
+  "short_name": "AUREX",
+  "description": "AUREX — Obsidian-glass multilingual AI assistant for phones, built as a fast installable PWA with streaming replies, media understanding, and live connectors.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#08080B",
+  "background_color": "#08080B",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

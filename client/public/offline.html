@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Offline - AUREX</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+        --bg: #08080B;
+        --surface: rgba(20, 20, 26, 0.82);
+        --text: #F4F4F6;
+        --muted: #8E8E9E;
+        --border: rgba(255, 255, 255, 0.12);
+        --primary: #F4F4F6;
+        --primary-fg: #08080B;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #F5F4F0;
+          --surface: rgba(255, 255, 255, 0.82);
+          --text: #141418;
+          --muted: #686875;
+          --border: rgba(20, 20, 24, 0.1);
+          --primary: #141418;
+          --primary-fg: #FFFFFF;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+        background: radial-gradient(circle at 80% 10%, rgba(255, 255, 255, 0.06), transparent 45%), var(--bg);
+        color: var(--text);
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: var(--surface);
+        backdrop-filter: blur(22px) saturate(150%);
+        -webkit-backdrop-filter: blur(22px) saturate(150%);
+        border: 1px solid var(--border);
+        border-radius: 24px;
+        padding: 32px 24px;
+        text-align: center;
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.32);
+      }
+      h1 {
+        margin: 16px 0 8px;
+        font-size: 22px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 24px;
+        font-size: 16px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      button {
+        min-height: 44px;
+        padding: 10px 24px;
+        border: none;
+        border-radius: 999px;
+        background: var(--primary);
+        color: var(--primary-fg);
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <svg width="56" height="56" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+        <path d="M 21 28 A 40 40 0 0 1 79 28" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-opacity="0.45"/>
+        <path d="M 83 56 A 40 40 0 0 1 17 56" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-opacity="0.45"/>
+        <path d="M 28 76 C 35 58 43 36 50 18 C 57 36 65 58 72 76" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M 50 45 L 54 55 L 64 59 L 54 63 L 50 73 L 46 63 L 36 59 L 46 55 Z" fill="currentColor"/>
+      </svg>
+      <h1>You're offline</h1>
+      <p>Connect to the internet to start a new chat with AUREX. Saved conversations remain available once you're back in the app.</p>
+      <button type="button" onclick="window.location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

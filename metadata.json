@@ -1,0 +1,6 @@
+{
+  "name": "OpeX Saathi",
+  "description": "Free multilingual AI assistant for phones, built as a fast installable PWA with streaming replies and offline chat history.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

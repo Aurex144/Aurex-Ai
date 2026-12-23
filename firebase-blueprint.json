@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated AUREX user profile and synced preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["en", "hi", "ne"]
+        },
+        "newsRegion": {
+          "type": "string",
+          "enum": ["nepal", "india", "world"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["system", "light", "dark"]
+        },
+        "effects": {
+          "type": "string",
+          "enum": ["full", "light", "off"]
+        },
+        "hwLevel": {
+          "type": "string",
+          "enum": ["5-8", "9-10", "11-12", "college"]
+        },
+        "hwStyle": {
+          "type": "string",
+          "enum": ["full", "hint"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "lang",
+        "newsRegion",
+        "theme",
+        "effects",
+        "hwLevel",
+        "hwStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserChat": {
+      "title": "UserChat",
+      "description": "A synced AUREX conversation owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["chat", "homework", "classwork", "image", "video", "animate", "tasks"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "mode", "createdAt", "updatedAt"]
+    },
+    "UserMessage": {
+      "title": "UserMessage",
+      "description": "A single message within a user's synced chat conversation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20000
+        },
+        "offTopic": {
+          "type": "boolean"
+        },
+        "sources": {
+          "type": "array",
+          "description": "Up to 12 citation source metadata objects."
+        },
+        "imageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Local IndexedDB image record identifier (image blobs stay strictly local)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "chatId", "role", "content", "createdAt"]
+    },
+    "UserVideoAccount": {
+      "title": "UserVideoAccount",
+      "description": "Private per-user MiniMax H3 video quota (105s starter free allowance) and AES-256-GCM encrypted BYOK credentials.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "freeQuotaTotal": {
+          "type": "number",
+          "description": "Initial starter free seconds (105 = 60s + 30s + 15s)."
+        },
+        "creditsRemainingSeconds": {
+          "type": "number",
+          "description": "Remaining free video generation seconds."
+        },
+        "byokProvider": {
+          "type": "string",
+          "enum": ["none", "minimax", "fal"]
+        },
+        "byokEncryptedKey": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "byokIv": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "byokAuthTag": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "byokKeyLast4": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "byokStatus": {
+          "type": "string",
+          "enum": ["none", "active", "invalid"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "freeQuotaTotal",
+        "creditsRemainingSeconds",
+        "byokProvider",
+        "byokStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserMemoryState": {
+      "title": "UserMemoryState",
+      "description": "Private per-user emotional mood state, emotion timeline, and extracted memory facts.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "activeMood": {
+          "type": "string",
+          "enum": ["neutral", "calm", "curious", "excited", "stressed", "frustrated", "sad", "tired", "proud"]
+        },
+        "repliesInMood": {
+          "type": "number"
+        },
+        "emotionTimeline": {
+          "type": "array",
+          "description": "Up to 30 recent mood entries."
+        },
+        "memories": {
+          "type": "array",
+          "description": "Up to 40 personal memory fact entries."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "enabled",
+        "activeMood",
+        "repliesInMood",
+        "emotionTimeline",
+        "memories",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and synced UI/homework preferences."
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/UserChat" },
+      "description": "User-owned chat metadata documents."
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/UserMessage" },
+      "description": "Messages belonging to a user-owned chat."
+    },
+    "/users/{userId}/videoAccount/{docId}": {
+      "schema": { "$ref": "#/entities/UserVideoAccount" },
+      "description": "Private per-user video quota and encrypted BYOK metadata (single document id 'config')."
+    },
+    "/users/{userId}/memory/{docId}": {
+      "schema": { "$ref": "#/entities/UserMemoryState" },
+      "description": "Private per-user emotional mood timeline and memory mirror state (single document id 'state')."
+    }
+  }
+}

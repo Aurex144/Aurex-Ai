@@ -1,0 +1,271 @@
+:root {
+  /* Light Warm Stone & Floating Glass Islands Palette */
+  --bg: #FAF9F6;
+  --surface: #FFFFFF;
+  --surface-2: rgba(31, 30, 29, 0.065);
+  --surface-card: rgba(255, 255, 255, 0.5);
+  --sidebar-bg: #F3F1EC;
+
+  /* 3-Level Floating Glass System */
+  --glass-1-bg: rgba(255, 255, 255, 0.60);
+  --glass-2-bg: rgba(255, 255, 255, 0.68);
+  --glass-3-bg: rgba(255, 255, 255, 0.78);
+  --glass-solid-1: rgba(255, 255, 255, 0.90);
+  --glass-solid-2: rgba(255, 255, 255, 0.93);
+  --glass-solid-3: #FFFFFF;
+  --glass-bg: var(--glass-2-bg);
+  --glass-bg-strong: var(--glass-3-bg);
+  --glass-border: rgba(255, 255, 255, 0.55);
+  --glass-stroke: rgba(31, 30, 29, 0.09);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --glass-shadow: 0 8px 28px rgba(31, 30, 29, 0.10), 0 2px 6px rgba(31, 30, 29, 0.06);
+
+  /* Living Background Blobs (radial-gradient only, no CSS blur filter) */
+  --blob-primary: rgba(7, 89, 133, 0.16);
+  --blob-amber: rgba(217, 155, 67, 0.22);
+  --blob-teal: rgba(20, 163, 150, 0.14);
+
+  /* Typography & Ink */
+  --text: #1F1E1D;
+  --muted: #5A5753;
+  --border: rgba(31, 30, 29, 0.12);
+  --primary: #075985;
+  --primary-hover: #0C4A6E;
+  --primary-fg: #FFFFFF;
+  --primary-soft: rgba(7, 89, 133, 0.14);
+  --primary-border: rgba(7, 89, 133, 0.40);
+  --scrim: rgba(0, 0, 0, 0.25);
+  --composer-shadow: var(--glass-shadow);
+  --card-shadow: 0 4px 18px rgba(31, 30, 29, 0.07);
+  --danger: #B91C1C;
+  --danger-bg: rgba(185, 28, 28, 0.10);
+  --code-bg: #181715;
+  --code-text: #FAF9F6;
+  --code-border: rgba(255, 255, 255, 0.12);
+  --success: #047857;
+  --success-bg: rgba(4, 120, 87, 0.13);
+  --segment-active-bg: rgba(255, 255, 255, 0.80);
+
+  /* Curated Element Palette Tokens (Zero Purple) */
+  --midnight: #1A1917;
+  --midnight-deep: #12110F;
+  --platinum: #CBD5E1;
+  --platinum-strong: #94A3B8;
+  --pearl: #FAF9F6;
+  --ice-blue: #075985;
+  --ice-blue-bright: #0284C7;
+  --ice-blue-soft: rgba(7, 89, 133, 0.14);
+  --soft-mint: #059669;
+  --soft-mint-soft: rgba(5, 150, 105, 0.14);
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+  --font-display: Georgia, "Noto Serif", "Noto Serif Devanagari", "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --text-body: 15px;
+  --lh-body: 1.55;
+  --lh-assistant: 1.55;
+  --text-heading: 22px;
+  --text-small: 12px;
+
+  /* Spacing scale (4 / 8 / 12 / 16 / 24 / 32) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-sm: 12px;
+  --radius-card: 18px;
+  --radius-island: 28px;
+  --radius-composer: 28px;
+  --radius-pill: 999px;
+
+  /* Layout & Touch */
+  --touch-min: 44px;
+  --topbar-height: 56px;
+  --sidebar-width: 300px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 150ms;
+  --duration-message: 220ms;
+  --duration-sheet: 250ms;
+}
+
+.dark {
+  /* Dark Charcoal & Floating Smoked Glass Islands Palette */
+  --bg: #1A1917;
+  --surface: #252320;
+  --surface-2: rgba(255, 255, 255, 0.08);
+  --surface-card: rgba(255, 255, 255, 0.05);
+  --sidebar-bg: #21201D;
+
+  /* 3-Level Floating Glass System */
+  --glass-1-bg: rgba(44, 42, 39, 0.60);
+  --glass-2-bg: rgba(40, 38, 35, 0.72);
+  --glass-3-bg: rgba(36, 34, 31, 0.85);
+  --glass-solid-1: rgba(44, 42, 39, 0.88);
+  --glass-solid-2: rgba(44, 42, 39, 0.92);
+  --glass-solid-3: #282623;
+  --glass-bg: var(--glass-2-bg);
+  --glass-bg-strong: var(--glass-3-bg);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-stroke: rgba(255, 255, 255, 0.10);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.25);
+
+  /* Living Background Blobs */
+  --blob-primary: rgba(125, 211, 252, 0.18);
+  --blob-amber: rgba(217, 155, 67, 0.10);
+  --blob-teal: rgba(45, 212, 191, 0.10);
+
+  /* Typography & Ink */
+  --text: #FAF9F6;
+  --muted: #B8B3AA;
+  --border: rgba(255, 255, 255, 0.12);
+  --primary: #7DD3FC;
+  --primary-hover: #BAE6FD;
+  --primary-fg: #0F172A;
+  --primary-soft: rgba(125, 211, 252, 0.14);
+  --primary-border: rgba(125, 211, 252, 0.40);
+  --scrim: rgba(0, 0, 0, 0.25);
+  --composer-shadow: var(--glass-shadow);
+  --card-shadow: 0 6px 20px rgba(0, 0, 0, 0.30);
+  --danger: #FCA5A5;
+  --danger-bg: rgba(248, 113, 113, 0.15);
+  --code-bg: #12110F;
+  --code-text: #FAF9F6;
+  --code-border: rgba(255, 255, 255, 0.10);
+  --success: #6EE7B7;
+  --success-bg: rgba(110, 231, 183, 0.15);
+  --segment-active-bg: rgba(255, 255, 255, 0.16);
+
+  /* Curated Element Palette Tokens (Dark Mode) */
+  --midnight: #1A1917;
+  --midnight-deep: #12110F;
+  --platinum: #CBD5E1;
+  --platinum-strong: #E2E8F0;
+  --pearl: #FAF9F6;
+  --ice-blue: #7DD3FC;
+  --ice-blue-bright: #BAE6FD;
+  --ice-blue-soft: rgba(125, 211, 252, 0.16);
+  --soft-mint: #6EE7B7;
+  --soft-mint-soft: rgba(110, 231, 183, 0.16);
+}
+
+/* =========================================================
+ * Accent Color Personalization (Light & Dark Modes)
+ * ========================================================= */
+:root[data-accent='emerald'] {
+  --primary: #047857;
+  --primary-hover: #065F46;
+  --primary-fg: #FFFFFF;
+  --primary-soft: rgba(4, 120, 87, 0.14);
+  --primary-border: rgba(4, 120, 87, 0.40);
+  --blob-primary: rgba(4, 120, 87, 0.16);
+  --ice-blue: #047857;
+  --ice-blue-bright: #059669;
+  --ice-blue-soft: rgba(4, 120, 87, 0.14);
+}
+.dark[data-accent='emerald'] {
+  --primary: #6EE7B7;
+  --primary-hover: #A7F3D0;
+  --primary-fg: #052E16;
+  --primary-soft: rgba(110, 231, 183, 0.14);
+  --primary-border: rgba(110, 231, 183, 0.40);
+  --blob-primary: rgba(110, 231, 183, 0.17);
+  --ice-blue: #6EE7B7;
+  --ice-blue-bright: #A7F3D0;
+  --ice-blue-soft: rgba(110, 231, 183, 0.16);
+}
+
+:root[data-accent='violet'] {
+  --primary: #6D28D9;
+  --primary-hover: #5B21B6;
+  --primary-fg: #FFFFFF;
+  --primary-soft: rgba(109, 40, 217, 0.14);
+  --primary-border: rgba(109, 40, 217, 0.40);
+  --blob-primary: rgba(109, 40, 217, 0.15);
+  --ice-blue: #6D28D9;
+  --ice-blue-bright: #7C3AED;
+  --ice-blue-soft: rgba(109, 40, 217, 0.14);
+}
+.dark[data-accent='violet'] {
+  --primary: #C4B5FD;
+  --primary-hover: #DDD6FE;
+  --primary-fg: #1E1B4B;
+  --primary-soft: rgba(196, 181, 253, 0.15);
+  --primary-border: rgba(196, 181, 253, 0.42);
+  --blob-primary: rgba(196, 181, 253, 0.17);
+  --ice-blue: #C4B5FD;
+  --ice-blue-bright: #DDD6FE;
+  --ice-blue-soft: rgba(196, 181, 253, 0.16);
+}
+
+:root[data-accent='amber'] {
+  --primary: #B45309;
+  --primary-hover: #92400E;
+  --primary-fg: #FFFFFF;
+  --primary-soft: rgba(180, 83, 9, 0.14);
+  --primary-border: rgba(180, 83, 9, 0.40);
+  --blob-primary: rgba(180, 83, 9, 0.16);
+  --ice-blue: #B45309;
+  --ice-blue-bright: #D97706;
+  --ice-blue-soft: rgba(180, 83, 9, 0.14);
+}
+.dark[data-accent='amber'] {
+  --primary: #FCD34D;
+  --primary-hover: #FDE68A;
+  --primary-fg: #1C1917;
+  --primary-soft: rgba(252, 211, 77, 0.14);
+  --primary-border: rgba(252, 211, 77, 0.40);
+  --blob-primary: rgba(252, 211, 77, 0.16);
+  --ice-blue: #FCD34D;
+  --ice-blue-bright: #FDE68A;
+  --ice-blue-soft: rgba(252, 211, 77, 0.16);
+}
+
+:root[data-accent='rose'] {
+  --primary: #BE123C;
+  --primary-hover: #9F1239;
+  --primary-fg: #FFFFFF;
+  --primary-soft: rgba(190, 18, 60, 0.13);
+  --primary-border: rgba(190, 18, 60, 0.38);
+  --blob-primary: rgba(190, 18, 60, 0.14);
+  --ice-blue: #BE123C;
+  --ice-blue-bright: #E11D48;
+  --ice-blue-soft: rgba(190, 18, 60, 0.13);
+}
+.dark[data-accent='rose'] {
+  --primary: #FDA4AF;
+  --primary-hover: #FECDD3;
+  --primary-fg: #2D0A15;
+  --primary-soft: rgba(253, 164, 175, 0.14);
+  --primary-border: rgba(253, 164, 175, 0.40);
+  --blob-primary: rgba(253, 164, 175, 0.16);
+  --ice-blue: #FDA4AF;
+  --ice-blue-bright: #FECDD3;
+  --ice-blue-soft: rgba(253, 164, 175, 0.16);
+}
+
+/* Swatch fill tokens for SettingsSheet picker */
+.accent-swatch-ocean { background-color: #075985; color: #FFFFFF; }
+.dark .accent-swatch-ocean { background-color: #7DD3FC; color: #0F172A; }
+
+.accent-swatch-emerald { background-color: #047857; color: #FFFFFF; }
+.dark .accent-swatch-emerald { background-color: #6EE7B7; color: #052E16; }
+
+.accent-swatch-violet { background-color: #6D28D9; color: #FFFFFF; }
+.dark .accent-swatch-violet { background-color: #C4B5FD; color: #1E1B4B; }
+
+.accent-swatch-amber { background-color: #B45309; color: #FFFFFF; }
+.dark .accent-swatch-amber { background-color: #FCD34D; color: #1C1917; }
+
+.accent-swatch-rose { background-color: #BE123C; color: #FFFFFF; }
+.dark .accent-swatch-rose { background-color: #FDA4AF; color: #2D0A15; }
+
