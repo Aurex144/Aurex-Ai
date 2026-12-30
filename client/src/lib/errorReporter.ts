@@ -307,12 +307,15 @@ export function checkReportGuard(
   return 'allowed';
 }
 
-function shouldIgnoreNoise(message: string): boolean {
+function shouldIgnoreNoise(message: string, stack = ''): boolean {
   const lower = message.toLowerCase();
+  const lowerStack = stack.toLowerCase();
   return (
     lower.includes('resizeobserver loop limit exceeded') ||
     lower.includes('resizeobserver loop completed with undelivered notifications') ||
-    lower.includes('formspree.io')
+    lower.includes('formspree.io') ||
+    lower.includes('websocket closed without opened') ||
+    (lower.includes('websocket') && lowerStack.includes('/@vite/client'))
   );
 }
 
@@ -364,11 +367,10 @@ export function captureError(
   try {
     const extracted = extractErrorFields(err);
     const rawMessage = extracted.message.trim() || 'Unexpected error';
-    if (shouldIgnoreNoise(rawMessage)) return null;
-
     const combinedStack = [extracted.stack, options?.componentStack ?? '']
       .filter(Boolean)
       .join('\n');
+    if (shouldIgnoreNoise(rawMessage, combinedStack)) return null;
     const safeMessage = redactSensitiveText(rawMessage).slice(0, 400);
     const safeStack = trimStackTrace(combinedStack, MAX_STACK_LENGTH);
     const feature = options?.feature

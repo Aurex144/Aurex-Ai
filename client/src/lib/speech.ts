@@ -1,9 +1,10 @@
 export interface SpeechOptions {
   rate?: number;
   pitch?: number;
+  volume?: number;
   onStart?: () => void;
   onEnd?: () => void;
-  onError?: () => void;
+  onError?: (reason?: string) => void;
 }
 
 export interface VoiceLayer {
@@ -14,13 +15,33 @@ export interface VoiceLayer {
 
 const VISITED_KEY = 'opex_visited';
 const VOICE_MUTED_KEY = 'opex_voice_muted';
+const MAX_CACHED_CLIPS = 24;
+const TTS_FETCH_TIMEOUT_MS = 20_000;
 
 const preloadedAudioMap = new Map<string, { audio: HTMLAudioElement; objectUrl: string }>();
 let activeAudio: HTMLAudioElement | null = null;
 let speakSessionId = 0;
+let ttsCooldownUntilMs = 0;
+let ttsCooldownMessage = 'Gemini voice quota reached. Please try again later.';
+
+/**
+ * Removes accidental standalone or leading status words ("Listening", "Speaking",
+ * "Thinking", "Searching") so the voice engine never speaks status announcements aloud.
+ */
+export function stripStatusAnnouncements(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  if (/^(listening|speaking|thinking|searching)[.…!\s]*$/i.test(trimmed)) {
+    return '';
+  }
+  return trimmed
+    .replace(/^(?:listening|speaking|thinking|searching)\s*(?:\.\.\.|…|:|-|—|\.)\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function plainTextForSpeech(markdown: string): string {
-  return markdown
+  const cleaned = markdown
     .replace(/```[\s\S]*?```/g, ' Code snippet omitted. ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -30,142 +51,180 @@ export function plainTextForSpeech(markdown: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 750);
+  return stripStatusAnnouncements(cleaned);
 }
 
-function fallbackBrowserSpeak(
+function pruneAudioCache(): void {
+  while (preloadedAudioMap.size > MAX_CACHED_CLIPS) {
+    const oldestKey = preloadedAudioMap.keys().next().value;
+    if (!oldestKey) break;
+    const entry = preloadedAudioMap.get(oldestKey);
+    preloadedAudioMap.delete(oldestKey);
+    if (entry?.objectUrl) {
+      try {
+        URL.revokeObjectURL(entry.objectUrl);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+async function fetchGeminiAudio(
   text: string,
   lang = 'en-US',
-  options?: SpeechOptions,
-  session?: number,
-): boolean {
-  if (
-    typeof window === 'undefined' ||
-    !('speechSynthesis' in window) ||
-    typeof SpeechSynthesisUtterance === 'undefined'
-  ) {
-    options?.onError?.();
-    return false;
+): Promise<{ audio: HTMLAudioElement | null; error?: string }> {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') {
+    return { audio: null, error: 'Audio playback is unavailable in this browser.' };
   }
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang;
-    utterance.rate = options?.rate ?? 0.96;
-    utterance.pitch = options?.pitch ?? 1;
-    utterance.onstart = () => {
-      if (session === undefined || session === speakSessionId) {
-        options?.onStart?.();
-      }
-    };
-    utterance.onend = () => {
-      if (session === undefined || session === speakSessionId) {
-        options?.onEnd?.();
-      }
-    };
-    utterance.onerror = () => {
-      if (session === undefined || session === speakSessionId) {
-        options?.onError?.();
-      }
-    };
-    window.speechSynthesis.speak(utterance);
-    return true;
-  } catch {
-    options?.onError?.();
-    return false;
-  }
-}
-
-async function fetchAndPreloadGeminiAudio(text: string, lang = 'en-US'): Promise<HTMLAudioElement | null> {
-  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
   const key = `${lang}:${text}`;
   const existing = preloadedAudioMap.get(key);
-  if (existing) return existing.audio;
+  if (existing) return { audio: existing.audio };
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return null;
+    return { audio: null, error: 'Internet connection required for Gemini voice.' };
   }
+
+  if (Date.now() < ttsCooldownUntilMs) {
+    return { audio: null, error: ttsCooldownMessage };
+  }
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), TTS_FETCH_TIMEOUT_MS);
 
   try {
     const res = await fetch(
       `/api/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(lang)}`,
+      { signal: controller.signal },
     );
-    if (res.status !== 200) return null;
+    if (res.status !== 200) {
+      let serverMsg = 'Gemini voice is temporarily unavailable.';
+      let retryAfterMs = 0;
+      try {
+        const body = (await res.json()) as { error?: string; retryAfterMs?: number };
+        if (body?.error) serverMsg = body.error;
+        if (typeof body?.retryAfterMs === 'number' && body.retryAfterMs > 0) {
+          retryAfterMs = body.retryAfterMs;
+        }
+      } catch {
+        // ignore JSON parse failure
+      }
+      if (res.status === 429) {
+        const waitMs = retryAfterMs > 0 ? retryAfterMs : 60_000;
+        ttsCooldownUntilMs = Date.now() + waitMs;
+        ttsCooldownMessage = serverMsg;
+      }
+      return { audio: null, error: serverMsg };
+    }
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType && !contentType.includes('audio')) {
+      return { audio: null, error: 'Gemini voice returned an unexpected response.' };
+    }
     const blob = await res.blob();
-    if (!blob || blob.size < 100) return null;
+    if (!blob || blob.size < 100) {
+      return { audio: null, error: 'Gemini voice returned empty audio.' };
+    }
 
     const objectUrl = URL.createObjectURL(blob);
     const audio = new Audio(objectUrl);
     audio.preload = 'auto';
     audio.load();
     preloadedAudioMap.set(key, { audio, objectUrl });
-    return audio;
-  } catch {
-    return null;
+    pruneAudioCache();
+    return { audio };
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === 'AbortError'
+        ? 'Gemini voice timed out.'
+        : 'Gemini voice is temporarily unavailable.';
+    return { audio: null, error: msg };
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
-class GeminiHybridVoiceLayer implements VoiceLayer {
+/**
+ * Strictly Gemini-only TTS voice layer backed by `/api/tts` (gemini-3.8-flash-lite-tts).
+ * Never uses local device voices or browser speech synthesis under any condition.
+ */
+class GeminiOnlyVoiceLayer implements VoiceLayer {
   isSupported(): boolean {
-    return (
-      typeof window !== 'undefined' &&
-      (typeof Audio !== 'undefined' ||
-        ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined'))
-    );
+    return typeof window !== 'undefined' && typeof Audio !== 'undefined';
   }
 
   speak(text: string, lang = 'en-US', options?: SpeechOptions): boolean {
-    if (!this.isSupported() || !text.trim()) {
-      options?.onError?.();
+    const cleaned = stripStatusAnnouncements(text).slice(0, 750);
+    if (!this.isSupported() || !cleaned) {
+      if (!cleaned) {
+        options?.onEnd?.();
+        return false;
+      }
+      options?.onError?.('Gemini voice is unavailable.');
       return false;
     }
+
     this.stop();
     const currentSession = ++speakSessionId;
 
-    const playAudioElement = (audio: HTMLAudioElement) => {
+    const playAudioElement = (audio: HTMLAudioElement): boolean => {
       if (currentSession !== speakSessionId) return false;
       audio.currentTime = 0;
+      audio.playbackRate = options?.rate ?? 1;
+      if (typeof options?.volume === 'number' && Number.isFinite(options.volume)) {
+        audio.volume = Math.max(0, Math.min(1, options.volume));
+      } else {
+        audio.volume = 1;
+      }
       audio.onended = () => {
-        if (currentSession === speakSessionId) options?.onEnd?.();
+        if (currentSession === speakSessionId) {
+          activeAudio = null;
+          options?.onEnd?.();
+        }
       };
       audio.onerror = () => {
         if (currentSession === speakSessionId) {
-          fallbackBrowserSpeak(text, lang, options, currentSession);
+          activeAudio = null;
+          options?.onError?.('Could not play Gemini voice audio.');
         }
       };
       activeAudio = audio;
       options?.onStart?.();
-      const p = audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
           if (currentSession === speakSessionId) {
-            fallbackBrowserSpeak(text, lang, options, currentSession);
+            activeAudio = null;
+            options?.onError?.('Tap play to allow Gemini voice audio.');
           }
         });
       }
       return true;
     };
 
-    const key = `${lang}:${text}`;
+    const key = `${lang}:${cleaned}`;
     const preloaded = preloadedAudioMap.get(key);
     if (preloaded) {
       try {
         return playAudioElement(preloaded.audio);
       } catch {
-        return fallbackBrowserSpeak(text, lang, options, currentSession);
+        activeAudio = null;
+        options?.onError?.('Could not play Gemini voice audio.');
+        return false;
       }
     }
 
-    options?.onStart?.();
-    void fetchAndPreloadGeminiAudio(text, lang).then((audio) => {
+    void fetchGeminiAudio(cleaned, lang).then(({ audio, error }) => {
       if (currentSession !== speakSessionId) return;
-      if (audio) {
-        try {
-          if (playAudioElement(audio)) return;
-        } catch {
-          // fall through to browser speech
-        }
+      if (!audio) {
+        options?.onError?.(error ?? 'Gemini voice is temporarily unavailable.');
+        return;
       }
-      fallbackBrowserSpeak(text, lang, options, currentSession);
+      try {
+        playAudioElement(audio);
+      } catch {
+        activeAudio = null;
+        options?.onError?.('Could not play Gemini voice audio.');
+      }
     });
     return true;
   }
@@ -183,17 +242,10 @@ class GeminiHybridVoiceLayer implements VoiceLayer {
       }
       activeAudio = null;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
-    }
   }
 }
 
-export const voiceLayer: VoiceLayer = new GeminiHybridVoiceLayer();
+export const voiceLayer: VoiceLayer = new GeminiOnlyVoiceLayer();
 
 export function speak(text: string, lang = 'en-US', options?: SpeechOptions): boolean {
   return voiceLayer.speak(text, lang, options);
@@ -201,6 +253,15 @@ export function speak(text: string, lang = 'en-US', options?: SpeechOptions): bo
 
 export function stopSpeaking(): void {
   voiceLayer.stop();
+}
+
+export function setActiveSpeechVolume(volume: number): void {
+  if (!activeAudio || !Number.isFinite(volume)) return;
+  try {
+    activeAudio.volume = Math.max(0, Math.min(1, volume));
+  } catch {
+    // ignore
+  }
 }
 
 export function isGreetingVoiceMuted(): boolean {
@@ -229,10 +290,8 @@ export function getGreetingPhrase(appName: string): string {
   return visited ? `Welcome back to ${appName}` : `Welcome to ${appName}`;
 }
 
-export function prefetchStartupGreeting(appName: string): void {
-  if (isGreetingVoiceMuted()) return;
-  const phrase = getGreetingPhrase(appName);
-  void fetchAndPreloadGeminiAudio(phrase, 'en-US');
+export function prefetchStartupGreeting(_appName: string): void {
+  // Intentionally no-op to preserve Gemini TTS quota for active voice calls and replies.
 }
 
 export function playStartupGreeting(appName: string): string {
@@ -243,8 +302,6 @@ export function playStartupGreeting(appName: string): string {
     // ignore
   }
 
-  if (!isGreetingVoiceMuted()) {
-    speak(phrase, 'en-US', { rate: 0.95 });
-  }
+  // Keep startup silent to preserve Gemini TTS quota for real chat replies and Voice Call.
   return phrase;
 }

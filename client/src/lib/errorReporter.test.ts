@@ -171,3 +171,19 @@ test('queues report locally when POST fails and flushes it on retry', async () =
     globalThis.fetch = originalFetch;
   }
 });
+
+test('ignores harmless Vite HMR WebSocket closed errors', () => {
+  setupGlobals();
+  const err = new Error('WebSocket closed without opened.');
+  err.stack = 'Error: WebSocket closed without opened.\n    at WebSocket.<anonymous> (https://example.test/@vite/client:234:30)';
+  assert.equal(captureError(err, { source: 'unhandledrejection' }), null);
+
+  const genericWsVite = new Error('WebSocket connection failed');
+  genericWsVite.stack = 'at setupWebSocket (https://example.test/@vite/client:180:12)';
+  assert.equal(captureError(genericWsVite, { source: 'unhandledrejection' }), null);
+
+  // Real app errors mentioning WebSocket outside @vite/client must still be captured
+  const appErr = new Error('WebSocket auth failed');
+  appErr.stack = 'at connect (https://example.test/client/src/lib/live.ts:42:9)';
+  assert.ok(captureError(appErr, { source: 'manual' }));
+});

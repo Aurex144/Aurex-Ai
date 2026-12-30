@@ -225,7 +225,15 @@ chatRouter.post('/', async (req, res) => {
   };
   res.on('close', handleClose);
 
+  let anyDeltaEmitted = false;
+  let emittedToolLabel = false;
+
   try {
+    if (normalizeIntelligenceMode(effectiveIntelligenceMode) === 'ultra' && !res.writableEnded) {
+      emittedToolLabel = true;
+      res.write(`event: tool\ndata: ${JSON.stringify({ label: 'Deep reasoning…' })}\n\n`);
+    }
+
     await orchestrateChatTurn({
       userKey: `${deviceId}:${ip}`,
       intelligenceMode: effectiveIntelligenceMode,
@@ -245,11 +253,13 @@ chatRouter.post('/', async (req, res) => {
       signal: abortController.signal,
       onDelta: (delta) => {
         if (!res.writableEnded && !abortController.signal.aborted) {
+          if (delta) anyDeltaEmitted = true;
           res.write(`data: ${JSON.stringify({ delta })}\n\n`);
         }
       },
       onToolUse: (label) => {
         if (!res.writableEnded && !abortController.signal.aborted) {
+          emittedToolLabel = true;
           res.write(`event: tool\ndata: ${JSON.stringify({ label })}\n\n`);
         }
       },
@@ -286,6 +296,63 @@ chatRouter.post('/', async (req, res) => {
       return;
     }
 
+    // Automatic lightweight recovery pass if a heavy/Max Ultra call failed before emitting any tokens
+    if (!anyDeltaEmitted && !timedOut && !abortController.signal.aborted && !res.writableEnded) {
+      try {
+        if (!emittedToolLabel || effectiveIntelligenceMode !== 'fast') {
+          res.write(
+            `event: tool\ndata: ${JSON.stringify({ label: 'Retrying on a faster lane…' })}\n\n`,
+          );
+        }
+        await orchestrateChatTurn({
+          userKey: `${deviceId}:${ip}`,
+          intelligenceMode: 'fast',
+          messages: validation.messages.slice(-6),
+          attachments: [],
+          lang,
+          newsRegion,
+          liveMode,
+          mode,
+          homeworkLevel,
+          homeworkStyle,
+          homeworkSubject,
+          enabledConnectors: ['web_search'],
+          connectorCreds: {},
+          enabledSkills: [],
+          intelligence,
+          signal: abortController.signal,
+          onDelta: (delta) => {
+            if (!res.writableEnded && !abortController.signal.aborted) {
+              if (delta) anyDeltaEmitted = true;
+              res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+            }
+          },
+          onToolUse: (label) => {
+            if (!res.writableEnded && !abortController.signal.aborted) {
+              res.write(`event: tool\ndata: ${JSON.stringify({ label })}\n\n`);
+            }
+          },
+          onSources: (sources) => {
+            if (!res.writableEnded && !abortController.signal.aborted) {
+              res.write(`event: sources\ndata: ${JSON.stringify({ sources })}\n\n`);
+            }
+          },
+          onMeta: (meta) => {
+            if (!res.writableEnded && !abortController.signal.aborted) {
+              res.write(`event: meta\ndata: ${JSON.stringify(meta)}\n\n`);
+            }
+          },
+        });
+        if (anyDeltaEmitted && !res.writableEnded) {
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+      } catch (recoveryErr) {
+        console.error('[chat] Recovery pass failed:', recoveryErr);
+      }
+    }
+
     const code = timedOut
       ? 'TIMEOUT'
       : isQuotaOrRateError(err)
@@ -294,12 +361,18 @@ chatRouter.post('/', async (req, res) => {
 
     console.error('[chat] Stream error:', err);
     if (!res.writableEnded) {
-      res.write(
-        `event: error\ndata: ${JSON.stringify({
-          error: getFriendlyServerError(lang, code),
-          code,
-        })}\n\n`,
-      );
+      if (!anyDeltaEmitted) {
+        const calmFallback = getFriendlyServerError(lang, code);
+        res.write(`data: ${JSON.stringify({ delta: calmFallback })}\n\n`);
+        res.write('data: [DONE]\n\n');
+      } else {
+        res.write(
+          `event: error\ndata: ${JSON.stringify({
+            error: getFriendlyServerError(lang, code),
+            code,
+          })}\n\n`,
+        );
+      }
       res.end();
     }
   } finally {

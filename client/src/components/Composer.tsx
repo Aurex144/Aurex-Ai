@@ -2,6 +2,7 @@ import {
   AlarmClock,
   ArrowUp,
   AudioLines,
+  BookOpenCheck,
   Camera,
   Check,
   ChevronDown,
@@ -16,12 +17,15 @@ import {
   MicOff,
   PhoneOff,
   Plus,
+  Scale,
   ScanLine,
   Sparkles,
   Square,
+  Video,
   X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MAX_INPUT_CHARS } from '../../../config/limits';
 import type { ChatMode } from '../lib/homework';
 import { type Lang, type Translations } from '../lib/i18n';
@@ -143,6 +147,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const modeBtnRef = useRef<HTMLButtonElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
@@ -443,7 +448,7 @@ export const Composer: React.FC<ComposerProps> = ({
       ref={containerRef}
       className={`pointer-events-none fixed left-0 right-0 transition-[padding] duration-[250ms] ease-out ${
         plusOpen || modeMenuOpen ? 'z-40' : 'z-20'
-      } ${sidebarOpen ? 'lg:pl-[332px]' : ''}`}
+      } ${sidebarOpen ? 'lg:pl-[308px]' : ''}`}
       style={{
         bottom: 'calc(env(safe-area-inset-bottom) + 12px)',
       }}
@@ -453,6 +458,17 @@ export const Composer: React.FC<ComposerProps> = ({
         ref={mediaInputRef}
         type="file"
         accept="image/*,video/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          void handleFilesSelected(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/*"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -511,269 +527,205 @@ export const Composer: React.FC<ComposerProps> = ({
           }`}
           data-float-seed="11"
         >
-          {/* Expanded, cleanly grouped + icon menu */}
-          {plusOpen && (
-            <div
-              role="menu"
-              aria-label="Tools and attachments"
-              data-testid="composer-plus-menu"
-              className="pop-enter glass-surface-strong pointer-events-auto absolute bottom-[calc(100%+12px)] left-0 z-40 max-h-[min(66dvh,452px)] w-[276px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[22px] p-1.5"
-            >
-              <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">
-                Attach &amp; Capture
-              </div>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-photos"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  mediaInputRef.current?.click();
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
+          {/* Clean Bottom Sheet + Menu (portaled to body) */}
+          {plusOpen &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                className="fixed inset-0 z-[70] flex items-end justify-center pointer-events-auto"
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <ImagePlus className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  {t.attachPhotosVideos}
-                </span>
-              </button>
+                <div
+                  className="backdrop-enter fixed inset-0 bg-[var(--scrim)]"
+                  onClick={() => setPlusOpen(false)}
+                />
+                <div
+                  role="menu"
+                  aria-label="Tools and attachments"
+                  data-testid="composer-plus-menu"
+                  className="sheet-enter relative z-10 max-h-[76dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-b-0 border-[var(--border)] bg-[var(--glass-solid-3)] px-4 pb-[calc(env(safe-area-inset-bottom)+18px)] pt-2.5 text-[var(--text)] shadow-[var(--glass-shadow)]"
+                >
+                  <div className="mx-auto mb-3 h-[4px] w-[36px] rounded-full bg-[var(--border)]" />
+                  <div className="mb-3 flex items-center justify-between px-0.5">
+                    <span className="text-[14px] font-semibold text-[var(--text)]">Add to AUREX</span>
+                    <button
+                      type="button"
+                      onClick={() => setPlusOpen(false)}
+                      aria-label={t.close}
+                      className="flex h-[34px] w-[34px] items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
 
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-files"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  filesInputRef.current?.click();
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <FileText className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  {t.attachFiles}
-                </span>
-              </button>
+                  {/* Primary Attach Row: Photo | Video | File | Camera */}
+                  <div className="mb-3.5 grid grid-cols-4 gap-2">
+                    {[
+                      {
+                        id: 'photos',
+                        label: 'Photo',
+                        Icon: ImagePlus,
+                        action: () => mediaInputRef.current?.click(),
+                      },
+                      {
+                        id: 'videos',
+                        label: 'Video',
+                        Icon: Video,
+                        action: () => videoInputRef.current?.click(),
+                      },
+                      {
+                        id: 'files',
+                        label: 'File',
+                        Icon: FileText,
+                        action: () => filesInputRef.current?.click(),
+                      },
+                      {
+                        id: 'camera',
+                        label: 'Camera',
+                        Icon: Camera,
+                        action: () => cameraInputRef.current?.click(),
+                      },
+                    ].map(({ id, label, Icon, action }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="menuitem"
+                        data-testid={`plus-item-${id}`}
+                        onClick={() => {
+                          playTapTick();
+                          setPlusOpen(false);
+                          action();
+                        }}
+                        className="flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-[18px] border border-[var(--glass-stroke)] bg-[var(--surface-2)] px-2 py-2.5 text-center transition-colors hover:bg-[var(--primary-soft)] active:scale-[0.97]"
+                      >
+                        <Icon className="h-5 w-5 text-[var(--text)]" />
+                        <span className="text-[12px] font-medium text-[var(--text)]">{label}</span>
+                      </button>
+                    ))}
+                  </div>
 
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-camera"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  cameraInputRef.current?.click();
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <Camera className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Camera
-                </span>
-              </button>
+                  {/* Secondary Tools Grid */}
+                  <div className="mb-1.5 px-0.5 text-[12px] font-medium text-[var(--muted)]">Tools</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      {
+                        id: 'scan',
+                        label: 'Document Scan',
+                        Icon: ScanLine,
+                        action: () => scanInputRef.current?.click(),
+                      },
+                      {
+                        id: 'voice-note',
+                        label: 'Voice Note',
+                        Icon: Mic,
+                        action: () => startSpeechDictation(true),
+                      },
+                      {
+                        id: 'study-help',
+                        label: 'Study Help',
+                        Icon: BookOpenCheck,
+                        action: () => {
+                          onSwitchMode?.('classwork');
+                          window.setTimeout(() => textareaRef.current?.focus(), 60);
+                        },
+                      },
+                      {
+                        id: 'compare',
+                        label: 'Compare Options',
+                        Icon: Scale,
+                        action: () =>
+                          insertTextAndFocus('Compare these two options clearly (pros, cons, best pick): '),
+                      },
+                      {
+                        id: 'location',
+                        label: locating ? 'Getting location…' : 'Location',
+                        Icon: MapPin,
+                        action: () => handleInsertLocation(),
+                      },
+                      {
+                        id: 'code',
+                        label: 'Code Snippet',
+                        Icon: Code2,
+                        action: () => insertTextAndFocus('```\n\n```', 4),
+                      },
+                      {
+                        id: 'summarize-link',
+                        label: 'Summarize Link',
+                        Icon: Globe,
+                        action: () => insertTextAndFocus('Summarize this link: '),
+                      },
+                      {
+                        id: 'translate',
+                        label: 'Translate',
+                        Icon: Languages,
+                        action: () =>
+                          insertTextAndFocus('Translate clearly to Hinglish / English: '),
+                      },
+                      {
+                        id: 'reminder',
+                        label: 'Create Reminder',
+                        Icon: AlarmClock,
+                        action: () => {
+                          onSwitchMode?.('tasks');
+                          if (!value.trim()) insertTextAndFocus('Remind me to ');
+                        },
+                      },
+                      {
+                        id: 'quick-image',
+                        label: 'Create Image',
+                        Icon: Sparkles,
+                        action: () => {
+                          onSwitchMode?.('image');
+                          window.setTimeout(() => textareaRef.current?.focus(), 60);
+                        },
+                      },
+                      {
+                        id: '2d-animation',
+                        label: '2D Animation',
+                        Icon: Film,
+                        action: () => {
+                          onSwitchMode?.('animate');
+                          window.setTimeout(() => textareaRef.current?.focus(), 60);
+                        },
+                      },
+                    ].map(({ id, label, Icon, action }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="menuitem"
+                        data-testid={`plus-item-${id}`}
+                        onClick={() => {
+                          playTapTick();
+                          setPlusOpen(false);
+                          action();
+                        }}
+                        className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-[14px] border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                          id === '2d-animation'
+                            ? 'col-span-2 justify-center border-[var(--primary-border)] bg-[var(--primary-soft)] hover:opacity-90'
+                            : 'border-[var(--glass-stroke)] bg-[var(--surface-2)] hover:bg-[var(--primary-soft)]'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0 text-[var(--text)] opacity-80" />
+                        <span className="truncate text-[13px] font-medium text-[var(--text)]">
+                          {label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>,
+              document.body,
+            )}
 
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-scan"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  scanInputRef.current?.click();
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <ScanLine className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Document Scan
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-voice-note"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  startSpeechDictation(true);
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <Mic className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Voice Note
-                </span>
-              </button>
-
-              <div className="my-1.5 border-t border-[var(--glass-stroke)]" />
-              <div className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">
-                Quick Tools
-              </div>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-location"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  handleInsertLocation();
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <MapPin className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  {locating ? 'Getting location…' : 'Location'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-code"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  insertTextAndFocus('```\n\n```', 4);
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <Code2 className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Code Snippet
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-reminder"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  onSwitchMode?.('tasks');
-                  if (!value.trim()) {
-                    insertTextAndFocus('Remind me to ');
-                  }
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <AlarmClock className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Create Reminder
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-summarize-link"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  insertTextAndFocus('Summarize this link: ');
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <Globe className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Summarize Link / Page
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-translate"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  insertTextAndFocus('Translate clearly to Hinglish / English: ');
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-2)] text-[var(--text)]">
-                  <Languages className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Translate
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-quick-image"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  onSwitchMode?.('image');
-                  window.setTimeout(() => textareaRef.current?.focus(), 60);
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--primary-soft)] text-[var(--primary)]">
-                  <Sparkles className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  Quick Image Generate
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="plus-item-2d-animation"
-                onClick={() => {
-                  playTapTick();
-                  setPlusOpen(false);
-                  if (mode !== 'chat') {
-                    onSwitchMode?.('chat');
-                  }
-                  onChangeIntelligenceMode('max_ultra');
-                  insertTextAndFocus('Create a 60-second cinematic 2D animation about: ');
-                }}
-                className="island-interactive flex min-h-[42px] w-full items-center gap-3 rounded-[13px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--primary-soft)] text-[var(--primary)]">
-                  <Film className="h-4 w-4" />
-                </span>
-                <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                  2D Animation Director
-                </span>
-              </button>
-            </div>
-          )}
-
-          {/* Compact floating 3-mode selector: Default / Fast / Max Ultra */}
+          {/* Compact floating 4-mode selector: Default / Fast / Max / Ultra */}
           {modeMenuMounted && (
             <div
               role="listbox"
               aria-label="Quality mode"
               data-testid="composer-mode-menu"
               data-state={modeMenuOpen ? 'open' : 'closed'}
-              className={`pointer-events-auto absolute bottom-[calc(100%+10px)] left-0 z-50 max-h-[220px] w-[240px] max-w-[calc(100vw-24px)] origin-bottom-left overflow-y-auto rounded-[18px] border border-[var(--border)] bg-[var(--glass-solid-3)] p-1.5 shadow-[var(--glass-shadow)] transition-[opacity,transform] duration-150 ease-out sm:left-11 ${
+              className={`pointer-events-auto absolute bottom-[calc(100%+10px)] left-0 z-50 max-h-[250px] w-[316px] max-w-[calc(100vw-24px)] origin-bottom-left overflow-y-auto rounded-[18px] border border-[var(--border)] bg-[var(--glass-solid-3)] p-1.5 shadow-[var(--glass-shadow)] transition-[opacity,transform] duration-150 ease-out sm:left-11 ${
                 modeMenuOpen
                   ? 'translate-y-0 scale-100 opacity-100'
                   : 'pointer-events-none translate-y-1.5 scale-[0.97] opacity-0'
@@ -890,8 +842,8 @@ export const Composer: React.FC<ComposerProps> = ({
                   title={`${activeIntelligenceOption.label}: ${activeIntelligenceOption.description}`}
                   data-testid="composer-mode-btn"
                   data-intelligence-mode={intelligenceMode}
-                  className={`island-interactive order-3 mr-auto flex h-[40px] shrink-0 items-center gap-1 rounded-full border px-3 text-[12.5px] font-semibold tracking-[0.01em] transition-colors sm:order-2 sm:mr-0 ${
-                    intelligenceMode === 'max_ultra'
+                  className={`island-interactive order-3 mr-auto flex h-[38px] shrink-0 items-center gap-1 rounded-full border px-3 text-[12px] font-semibold tracking-[0.01em] transition-colors sm:order-2 sm:mr-0 ${
+                    intelligenceMode === 'ultra' || intelligenceMode === 'max'
                       ? 'border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--text)]'
                       : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]'
                   }`}
@@ -924,16 +876,40 @@ export const Composer: React.FC<ComposerProps> = ({
                   mode === 'image'
                     ? 'Describe the image you want…'
                     : mode === 'tasks'
-                      ? 'Create a reminder or scheduled task…'
-                      : t.composerPlaceholder
+                      ? 'Create a reminder or task…'
+                      : mode === 'animate'
+                        ? 'Describe your 2D animation…'
+                        : 'Message AUREX...'
                 }
-                aria-label={t.composerPlaceholder}
-                className={`order-1 min-h-[40px] max-h-[120px] w-full min-w-0 resize-none overflow-y-auto border-0 bg-transparent px-2 py-2 text-[15px] leading-[1.4] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none sm:order-3 sm:w-auto sm:flex-1 sm:px-1.5 ${
+                aria-label="Message AUREX"
+                className={`order-1 min-h-[40px] max-h-[120px] w-full min-w-0 resize-none overflow-y-auto border-0 bg-transparent px-2.5 py-2 text-[15px] leading-[1.4] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none sm:order-3 sm:w-auto sm:flex-1 sm:px-2 ${
                   !showModeSelector ? 'mr-auto' : ''
                 }`}
               />
 
-              {/* Voice Call button — transforms into live call control when active */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTapTick();
+                  startSpeechDictation(false);
+                }}
+                aria-pressed={isListening}
+                aria-label={isListening ? t.voiceInputStop : t.voiceInputStart}
+                title={isListening ? t.voiceInputStop : t.voiceInputStart}
+                className={`island-interactive order-4 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] ${
+                  isListening || isVoiceNoteActive
+                    ? 'btn-mic-listening'
+                    : 'bg-[var(--surface-2)] text-[var(--text)]'
+                }`}
+              >
+                {isListening ? (
+                  <MicOff className="h-[16px] w-[16px]" />
+                ) : (
+                  <Mic className="h-[16px] w-[16px]" />
+                )}
+              </button>
+
+              {/* Voice Call button — sits directly beside Send button */}
               {voiceCallActive ? (
                 <button
                   type="button"
@@ -944,7 +920,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   aria-label="End active voice call"
                   title="End voice call"
                   data-testid="composer-voice-call-end-btn"
-                  className="island-interactive order-4 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-white/25 bg-black text-white hover:bg-neutral-900"
+                  className="island-interactive order-5 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-fg)] hover:opacity-90"
                 >
                   <PhoneOff className="h-[16px] w-[16px]" />
                 </button>
@@ -958,33 +934,11 @@ export const Composer: React.FC<ComposerProps> = ({
                   aria-label={t.voiceCallLabel}
                   title={t.voiceCallLabel}
                   data-testid="composer-voice-call-btn"
-                  className="island-interactive order-4 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-white/15 bg-black text-white hover:bg-neutral-900"
+                  className="island-interactive order-5 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--primary-soft)]"
                 >
                   <AudioLines className="h-[17px] w-[17px]" />
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  playTapTick();
-                  startSpeechDictation(false);
-                }}
-                aria-pressed={isListening}
-                aria-label={isListening ? t.voiceInputStop : t.voiceInputStart}
-                title={isListening ? t.voiceInputStop : t.voiceInputStart}
-                className={`island-interactive order-5 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] ${
-                  isListening || isVoiceNoteActive
-                    ? 'btn-mic-listening'
-                    : 'bg-[var(--surface-2)] text-[var(--text)]'
-                }`}
-              >
-                {isListening ? (
-                  <MicOff className="h-[16px] w-[16px]" />
-                ) : (
-                  <Mic className="h-[16px] w-[16px]" />
-                )}
-              </button>
 
               {/* Intelligent Send Button: default / typing pulse / thinking-searching loader / speaking waveform / sent checkmark */}
               {isStreaming ? (
@@ -1006,8 +960,8 @@ export const Composer: React.FC<ComposerProps> = ({
                   key="speaking-btn"
                   type="button"
                   onClick={onOpenVoiceCall}
-                  aria-label="Speaking in voice call"
-                  title="Speaking"
+                  aria-label="Active voice call"
+                  title="Voice call"
                   data-testid="composer-send-btn"
                   data-state="speaking"
                   className="btn-send-primary btn-send-speaking island-interactive order-6 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full"

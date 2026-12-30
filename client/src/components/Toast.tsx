@@ -38,7 +38,7 @@ export const Toast: React.FC<ToastProps> = ({
       role="status"
       aria-live="polite"
       className={`pointer-events-none fixed left-0 right-0 z-50 flex justify-center px-3 transition-[left,top] duration-[250ms] ease-out ${
-        sidebarOpen ? 'lg:left-[332px]' : ''
+        sidebarOpen ? 'lg:left-[308px]' : ''
       }`}
       style={{
         top: hasContextIsland

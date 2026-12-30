@@ -92,10 +92,23 @@ export const Message: React.FC<MessageProps> = ({
     return () => window.clearInterval(id);
   }, [isWaitingForFirstToken]);
 
+  const formatTime = (ts?: number) => {
+    if (!ts) return '';
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(ts));
+    } catch {
+      return '';
+    }
+  };
+  const timestamp = formatTime(message.createdAt);
+
   if (message.role === 'user') {
     const attachments = message.attachments ?? [];
     return (
-      <div className="message-enter flex w-full flex-col items-end gap-2">
+      <div className="message-enter flex w-full flex-col items-end gap-1.5">
         {attachments.length > 0 && (
           <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
             {attachments.map((att, idx) =>
@@ -123,10 +136,15 @@ export const Message: React.FC<MessageProps> = ({
           </div>
         )}
 
-        {/* User bubble: translucent surface-2, NO blur, NO bob */}
-        <div className="user-message-bubble max-w-[88%] whitespace-pre-wrap break-words px-[14px] py-[10px] text-[15px] leading-[1.5] text-[var(--text)]">
+        {/* User bubble: right-aligned soft dark gray */}
+        <div className="user-message-bubble max-w-[84%] whitespace-pre-wrap break-words px-4 py-2.5 text-[15px] leading-[1.52] text-[var(--text)]">
           {message.content}
         </div>
+        {timestamp && (
+          <span className="pr-1 text-[11px] font-medium tabular-nums text-[var(--muted)]/80">
+            {timestamp}
+          </span>
+        )}
       </div>
     );
   }
@@ -164,27 +182,30 @@ export const Message: React.FC<MessageProps> = ({
     ? 'Searching the web…'
     : streamingToolStatus
       ? formatMessage(t.usingTool, { tool: streamingToolStatus })
-      : `Thinking for ${thinkingSecondsText} seconds`;
+      : `Thinking… ${thinkingSecondsText}s`;
 
   return (
-    <div className="message-enter flex w-full flex-col items-start">
+    <div className="message-enter flex w-full flex-col items-start gap-1.5">
       {isWaitingForFirstToken ? (
         <div
           aria-live="polite"
           aria-label={liveStatusText}
           data-testid="live-thinking-status"
-          className="inline-flex items-center gap-2.5 py-1 text-[var(--muted)]"
+          className="assistant-message-bubble inline-flex items-center gap-2.5 px-4 py-2.5 text-[var(--muted)]"
         >
           <span className="auric-spinner inline-flex items-center justify-center">
-            <LogoMark size={16} color="var(--primary)" />
+            <LogoMark size={15} color="var(--text)" />
           </span>
           <span className="text-[13.5px] font-medium tabular-nums text-[var(--text)]/85">
             {liveStatusText}
           </span>
         </div>
       ) : (
-        /* Assistant text stays plain on background (no glass, no bob). Answer card is static. */
-        <div className="flex w-full flex-col gap-3" onClick={handleProseClick}>
+        /* Assistant bubble: slightly lifted dark surface, comfortable reading measure */
+        <div
+          className="assistant-message-bubble flex w-full max-w-[94%] flex-col gap-3 px-4 py-3 sm:max-w-[88%]"
+          onClick={handleProseClick}
+        >
           {message.content.trim().length > 0 &&
             segments.map((seg, idx) =>
               seg.type === 'answer' ? (
@@ -379,12 +400,18 @@ export const Message: React.FC<MessageProps> = ({
               onClick={onRegenerate}
               aria-label={t.regenerate}
               title={t.regenerate}
-              className="island-interactive flex h-[44px] w-[44px] items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--text)]"
+              className="island-interactive flex h-[40px] w-[40px] items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--text)]"
             >
-              <span className="flex h-[34px] w-[34px] items-center justify-center rounded-full">
-                <RotateCcw className="h-[18px] w-[18px]" />
+              <span className="flex h-[32px] w-[32px] items-center justify-center rounded-full">
+                <RotateCcw className="h-[16px] w-[16px]" />
               </span>
             </button>
+          )}
+
+          {timestamp && (
+            <span className="ml-1 text-[11px] font-medium tabular-nums text-[var(--muted)]/80">
+              {timestamp}
+            </span>
           )}
         </div>
       )}

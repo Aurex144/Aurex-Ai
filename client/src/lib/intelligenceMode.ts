@@ -1,4 +1,4 @@
-export type IntelligenceMode = 'default' | 'fast' | 'max_ultra';
+export type IntelligenceMode = 'default' | 'fast' | 'max' | 'ultra';
 
 export interface IntelligenceModeOption {
   id: IntelligenceMode;
@@ -16,28 +16,34 @@ export const INTELLIGENCE_MODES: readonly IntelligenceModeOption[] = [
     id: 'default',
     label: 'Default',
     shortLabel: 'Default',
-    description: 'Balanced quality and speed.',
+    description: 'Balanced speed and quality.',
   },
   {
     id: 'fast',
     label: 'Fast',
     shortLabel: 'Fast',
-    description: 'Quicker, accurate answers.',
+    description: 'Maximum speed, slightly lower quality.',
   },
   {
-    id: 'max_ultra',
-    label: 'Max Ultra',
-    shortLabel: 'Max Ultra',
-    description: 'Deepest reasoning and care.',
+    id: 'max',
+    label: 'Max',
+    shortLabel: 'Max',
+    description: 'Higher quality and deeper reasoning.',
+  },
+  {
+    id: 'ultra',
+    label: 'Ultra',
+    shortLabel: 'Ultra',
+    description: 'Highest quality, deepest reasoning, slower.',
   },
 ] as const;
 
 export function normalizeClientIntelligenceMode(raw: unknown): IntelligenceMode {
-  if (raw === 'default' || raw === 'fast' || raw === 'max_ultra') {
+  if (raw === 'default' || raw === 'fast' || raw === 'max' || raw === 'ultra') {
     return raw;
   }
-  if (raw === 'max' || raw === 'ultra') {
-    return 'max_ultra';
+  if (raw === 'max_ultra') {
+    return 'ultra';
   }
   return DEFAULT_INTELLIGENCE_MODE;
 }

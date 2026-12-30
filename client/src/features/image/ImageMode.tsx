@@ -57,7 +57,7 @@ export const ImageContextIsland: React.FC<ImageContextIslandProps> = ({
   return (
     <div
       className={`pointer-events-none fixed left-0 right-0 z-20 flex justify-center px-2 transition-[left] duration-[250ms] ease-out sm:px-3 ${
-        sidebarOpen ? 'lg:left-[332px]' : ''
+        sidebarOpen ? 'lg:left-[308px]' : ''
       }`}
       style={{ top: 'calc(env(safe-area-inset-top) + 60px)' }}
     >
@@ -256,7 +256,6 @@ export const ImageEmptyState: React.FC<ImageEmptyStateProps> = ({
         className="island-enter mt-3 max-w-md text-[22px] font-semibold leading-[1.25] tracking-tight text-[var(--text)]"
         style={
           {
-            fontFamily: 'var(--font-display)',
             textWrap: 'balance',
             '--enter-delay': '60ms',
           } as React.CSSProperties

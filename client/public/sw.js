@@ -1,4 +1,4 @@
-const CACHE_NAME = 'opex-shell-v1';
+const CACHE_NAME = 'aurex-shell-v2';
 
 const PRECACHE_URLS = [
   '/',
@@ -14,9 +14,10 @@ const PRECACHE_URLS = [
 ].filter(Boolean);
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(PRECACHE_URLS);
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.allSettled(PRECACHE_URLS.map((url) => cache.add(url)));
     }),
   );
 });

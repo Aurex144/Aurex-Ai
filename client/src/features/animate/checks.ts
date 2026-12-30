@@ -1,3 +1,4 @@
+import { detectSceneTheme } from './sceneArt';
 import type { AnimateCheckIssue, AnimateElementSpec, AnimateSceneSpec, AnimateSpec } from './types';
 
 export const ANIMATE_LOGICAL_WIDTH = 960;
@@ -214,6 +215,12 @@ export function buildFallbackAnimateSpec(
   const eachSec = Number((targetDurationSec / sceneCount).toFixed(1));
   const lastSec = Number((targetDurationSec - eachSec * (sceneCount - 1)).toFixed(1));
   const palette = ['#0F172A', '#1E293B', '#F8FAFC', '#38BDF8', '#CBD5E1'];
+  const inferredTheme = detectSceneTheme(undefined, cleanTitle);
+  const cameraMotions: Array<NonNullable<AnimateSceneSpec['cameraMotion']>> = [
+    'push_in',
+    'pan_right',
+    'pull_out',
+  ];
 
   const makeScene = (
     idx: number,
@@ -223,6 +230,9 @@ export function buildFallbackAnimateSpec(
     narration: string,
   ): AnimateSceneSpec => ({
     id: `scene-${idx + 1}`,
+    title: headline,
+    sceneTheme: inferredTheme,
+    cameraMotion: cameraMotions[idx % cameraMotions.length],
     durationSec,
     backgroundColor: idx === 1 ? '#1E293B' : '#0F172A',
     accentColor: '#38BDF8',
@@ -302,7 +312,7 @@ export function buildFallbackAnimateSpec(
         eachSec,
         cleanTitle,
         'Let us break this idea into clear, easy steps.',
-        `Today we explore ${cleanTitle} in three quick steps.`,
+        `Quick overview: ${cleanTitle}.`,
       ),
       makeScene(
         1,

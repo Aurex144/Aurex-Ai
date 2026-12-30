@@ -11,7 +11,8 @@ import {
 
 export const animateRouter = Router();
 
-const MODEL_ID = 'gemini-helium';
+const MODEL_ID = 'gemini-3.5-flash-lite';
+const DIRECTOR_MODEL_ID = 'gemini-helium';
 
 let cachedClient: GoogleGenAI | null = null;
 
@@ -95,20 +96,24 @@ animateRouter.post('/generate', async (req, res) => {
       : '';
 
     const systemInstruction = [
-      `You are the Premium 2D Animation Engine of AUREX (Quality: ${quality === 'fast' ? 'Fast' : 'Max Ultra'}) creating cinematic, almost-3D 2D animations on a 960x540 logical canvas.`,
+      `You are the Premium 2D Animation Engine of AUREX (Quality: ${quality === 'fast' ? 'Fast' : 'Max Ultra'}) creating cinematic, illustrated 2D animated storytelling scenes on a 960x540 logical canvas.`,
       `Class level: ${classLevel}. Target total duration: EXACTLY ${plan.totalDurationSec} seconds across ${plan.sceneCount} seamless scenes.`,
       `Real libraries referenced in production architecture: ${ANIMATION_LIBRARIES.join(', ')}.`,
       `Motion design principles: ${motionKnowledge}`,
-      'Strict rules: max 5 hex colours across palette + all scenes + elements; text-to-background contrast >= 4.5:1; never use "linear" easing (use "spring", "easeOutCubic", "easeInOutCubic", "easeOutBack", or "easeOutQuart"); set anticipation:true when move distance >= 120px; keep narration concise so it fits cleanly inside each scene duration (~2.4 words/sec); keep headline/body boxes tall and wide so text never overflows.',
-      'Return ONLY valid JSON matching the requested AnimateSpec schema.',
+      'CRITICAL: NEVER create subtitle-only or plain text-on-background slides. Every scene MUST include `sceneTheme` (one of: "nature", "water_cycle", "space", "science", "ocean", "city", "story") matching the topic visually, `cameraMotion` (one of: "push_in", "pan_right", "pan_left", "pull_out"), a short punchy `title` (3-6 words), concise `narration` (under 14 words), `durationSec`, `backgroundColor`, `accentColor`, and `elements` (compact headline/badge/shape entries).',
+      'Strict rules: max 5 hex colours across palette + all scenes + elements; text-to-background contrast >= 4.5:1; never use "linear" easing (use "spring", "easeOutCubic", "easeInOutCubic", "easeOutBack", or "easeOutQuart"); set anticipation:true when move distance >= 120px.',
+      'Return ONLY valid JSON matching the AnimateSpec schema: { title, classLevel, targetDurationSec, palette, scenes: [{ id, title, sceneTheme, cameraMotion, durationSec, backgroundColor, accentColor, narration, elements }] }.',
     ].join(' ');
 
     const interaction = await ai.interactions.create({
       model: MODEL_ID,
       system_instruction: systemInstruction,
-      input: `Create a ${plan.totalDurationSec}-second ${plan.sceneCount}-scene cinematic 2D animation spec for: "${prompt}".${lessonsBlock}`,
+      input: `Create a ${plan.totalDurationSec}-second ${plan.sceneCount}-scene cinematic illustrated 2D animation spec for: "${prompt}".${lessonsBlock}`,
       response_format: { type: 'text', mime_type: 'application/json' },
-      generation_config: { thinking_level: quality === 'fast' ? 'low' : 'high' },
+      generation_config: {
+        thinking_level: 'low',
+        max_output_tokens: 2048,
+      },
       store: false,
     });
 
@@ -139,7 +144,7 @@ animateRouter.post('/blueprint', async (req, res) => {
     const ai = getAiClient();
 
     const interaction = await ai.interactions.create({
-      model: MODEL_ID,
+      model: DIRECTOR_MODEL_ID,
       system_instruction: buildAnimationDirectorInstruction(`${prompt} (${durationSec} seconds)`),
       input: prompt,
       generation_config: { thinking_level: 'high', max_output_tokens: 6144 },

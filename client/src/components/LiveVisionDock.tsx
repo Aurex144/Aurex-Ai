@@ -50,7 +50,7 @@ export const LiveVisionDock: React.FC<LiveVisionDockProps> = ({
   return (
     <div
       className={`pointer-events-none fixed left-0 right-0 z-20 transition-[padding,bottom] duration-[220ms] ease-out ${
-        sidebarOpen ? 'lg:pl-[332px]' : ''
+        sidebarOpen ? 'lg:pl-[308px]' : ''
       }`}
       style={{
         bottom: `${composerHeight + 16}px`,

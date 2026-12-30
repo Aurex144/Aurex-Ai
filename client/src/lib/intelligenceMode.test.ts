@@ -20,41 +20,42 @@ function makeMemoryStorage() {
   };
 }
 
-test('exposes exactly three quality modes: Default, Fast, and Max Ultra', () => {
+test('exposes four separate quality modes: Default, Fast, Max, and Ultra', () => {
   assert.deepEqual(
     INTELLIGENCE_MODES.map((m) => m.id),
-    ['default', 'fast', 'max_ultra'],
+    ['default', 'fast', 'max', 'ultra'],
   );
   assert.deepEqual(
     INTELLIGENCE_MODES.map((m) => m.shortLabel),
-    ['Default', 'Fast', 'Max Ultra'],
+    ['Default', 'Fast', 'Max', 'Ultra'],
   );
 });
 
-test('normalizeClientIntelligenceMode maps legacy max/ultra to max_ultra and falls back to default', () => {
-  assert.equal(normalizeClientIntelligenceMode('fast'), 'fast');
-  assert.equal(normalizeClientIntelligenceMode('max_ultra'), 'max_ultra');
-  assert.equal(normalizeClientIntelligenceMode('max'), 'max_ultra');
-  assert.equal(normalizeClientIntelligenceMode('ultra'), 'max_ultra');
+test('normalizeClientIntelligenceMode keeps all four modes distinct and upgrades legacy max_ultra', () => {
   assert.equal(normalizeClientIntelligenceMode('default'), 'default');
+  assert.equal(normalizeClientIntelligenceMode('fast'), 'fast');
+  assert.equal(normalizeClientIntelligenceMode('max'), 'max');
+  assert.equal(normalizeClientIntelligenceMode('ultra'), 'ultra');
+  assert.equal(normalizeClientIntelligenceMode('max_ultra'), 'ultra');
   assert.equal(normalizeClientIntelligenceMode('turbo'), DEFAULT_INTELLIGENCE_MODE);
   assert.equal(normalizeClientIntelligenceMode(null), DEFAULT_INTELLIGENCE_MODE);
   assert.equal(normalizeClientIntelligenceMode(undefined), DEFAULT_INTELLIGENCE_MODE);
 });
 
-test('persists and restores intelligence mode cleanly from storage', () => {
+test('persists and restores each quality mode independently from storage', () => {
   const storage = makeMemoryStorage();
   assert.equal(getStoredIntelligenceMode(storage), 'default');
 
-  setStoredIntelligenceMode('max_ultra', storage);
-  assert.equal(storage.getItem(INTELLIGENCE_MODE_STORAGE_KEY), 'max_ultra');
-  assert.equal(getStoredIntelligenceMode(storage), 'max_ultra');
+  setStoredIntelligenceMode('max', storage);
+  assert.equal(storage.getItem(INTELLIGENCE_MODE_STORAGE_KEY), 'max');
+  assert.equal(getStoredIntelligenceMode(storage), 'max');
 
-  // Legacy stored value upgrades seamlessly
-  storage.setItem(INTELLIGENCE_MODE_STORAGE_KEY, 'max');
-  assert.equal(getStoredIntelligenceMode(storage), 'max_ultra');
+  setStoredIntelligenceMode('ultra', storage);
+  assert.equal(storage.getItem(INTELLIGENCE_MODE_STORAGE_KEY), 'ultra');
+  assert.equal(getStoredIntelligenceMode(storage), 'ultra');
 
   setStoredIntelligenceMode('fast', storage);
   assert.equal(getStoredIntelligenceMode(storage), 'fast');
-  assert.equal(getIntelligenceModeOption('max_ultra').shortLabel, 'Max Ultra');
+  assert.equal(getIntelligenceModeOption('max').shortLabel, 'Max');
+  assert.equal(getIntelligenceModeOption('ultra').shortLabel, 'Ultra');
 });

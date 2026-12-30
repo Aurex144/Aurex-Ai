@@ -92,8 +92,8 @@ test('all three languages (en, hi, ne) provide complete non-empty UI, Homework, 
   }
 });
 
-test('feature registry contains all 5 enabled modes (chat, homework, classwork, image, tasks)', () => {
-  assert.equal(FEATURE_MODES.length, 5);
+test('feature registry contains all 6 enabled modes (chat, homework, classwork, image, animate, tasks)', () => {
+  assert.equal(FEATURE_MODES.length, 6);
   assert.deepEqual(
     FEATURE_MODES.map((m) => [m.id, m.enabled]),
     [
@@ -101,6 +101,7 @@ test('feature registry contains all 5 enabled modes (chat, homework, classwork, 
       ['homework', true],
       ['classwork', true],
       ['image', true],
+      ['animate', true],
       ['tasks', true],
     ],
   );

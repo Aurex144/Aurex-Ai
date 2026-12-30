@@ -28,7 +28,11 @@ export default defineConfig(() => {
           if (fs.existsSync(assetsDir) && fs.existsSync(swPath)) {
             const assetFiles = fs
               .readdirSync(assetsDir)
-              .filter((f) => /\.(js|css|woff2?|png|svg)$/i.test(f))
+              .filter(
+                (f) =>
+                  /\.(js|css|woff2?|png|svg)$/i.test(f) &&
+                  !f.startsWith('__vite-browser-external'),
+              )
               .map((f) => `/assets/${f}`);
             const swContent = fs.readFileSync(swPath, 'utf8');
             const updated = swContent.replace(
@@ -55,8 +59,8 @@ export default defineConfig(() => {
       emptyOutDir: true,
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      hmr: process.env.DISABLE_HMR === 'false',
+      watch: process.env.DISABLE_HMR === 'false' ? {} : null,
     },
   };
 });

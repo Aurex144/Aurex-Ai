@@ -26,7 +26,7 @@ export const HomeworkContextIsland: React.FC<HomeworkContextIslandProps> = ({
   return (
     <div
       className={`pointer-events-none fixed left-0 right-0 z-20 flex justify-center px-3 transition-[left] duration-[250ms] ease-out ${
-        sidebarOpen ? 'lg:left-[332px]' : ''
+        sidebarOpen ? 'lg:left-[308px]' : ''
       }`}
       style={{ top: 'calc(env(safe-area-inset-top) + 60px)' }}
     >

@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import {
   SKILL_CATALOG,
@@ -30,6 +33,14 @@ import {
   detectNewsIntent,
   newsService,
 } from './news.ts';
+
+import {
+  formatShortRetryWindow,
+  getNextTtsRetryAfterMs,
+  isTtsRateLimitError,
+  parseTtsRetryDelayMs,
+  pickAvailableTtsModels,
+} from './ttsCooldown.ts';
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedAudioClient: GoogleGenAI | null = null;
@@ -115,7 +126,7 @@ export function buildSystemInstruction(
 
   if (intelligence?.voiceCall) {
     parts.push(
-      'ACTIVE MODE: FULL-SCREEN VOICE CALL. Keep answers warm, conversational, concise (typically 1-4 spoken sentences), and free of Markdown symbols, tables, or long URLs so text-to-speech sounds natural. Never leave the user in silence.',
+      'ACTIVE MODE: FULL-SCREEN VOICE CALL. Keep answers warm, conversational, concise (typically 1-4 spoken sentences), and free of Markdown symbols, tables, or long URLs so text-to-speech sounds natural. Never announce status words like "Listening", "Speaking", "Thinking", or "Searching". Never leave the user in silence.',
     );
   }
 
@@ -749,10 +760,11 @@ export async function streamChatReply(params: {
         const codeStr = String(errObj.error?.code || '');
         const err = new Error(msg) as Error & { status?: number };
         if (
-          codeStr === '429' ||
           codeStr === 'service_unavailable' ||
-          /quota|resource_exhausted|rate|high demand|service_unavailable/i.test(msg)
+          /high demand|overloaded|service_unavailable|temporarily unavailable/i.test(msg)
         ) {
+          err.status = 503;
+        } else if (codeStr === '429' || /quota|resource_exhausted|rate/i.test(msg)) {
           err.status = 429;
         }
         throw err;
@@ -811,6 +823,105 @@ export async function streamChatReply(params: {
   }
 }
 
+const GEMINI_INTERACTION_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+const GEMINI_CONTENT_TTS_MODELS = [
+  'gemini-3.1-flash-tts-preview',
+  'gemini-2.5-flash-preview-tts',
+] as const;
+const GEMINI_TTS_MODELS = [
+  ...GEMINI_INTERACTION_TTS_MODELS,
+  ...GEMINI_CONTENT_TTS_MODELS,
+] as const;
+const ttsModelCooldownUntil = new Map<string, number>();
+const TTS_DISK_CACHE_DIR = '/tmp/aurex-tts-cache';
+const TTS_DISK_CACHE_MAX_FILES = 64;
+
+/** Wraps headerless signed 16-bit LE PCM audio into a valid RIFF WAV buffer (idempotent if already WAV). */
+export function pcmL16ToWav(
+  pcmBuffer: Buffer,
+  sampleRate = 24000,
+  channels = 1,
+  bitsPerSample = 16,
+): Buffer {
+  if (
+    pcmBuffer.length >= 12 &&
+    pcmBuffer.toString('ascii', 0, 4) === 'RIFF' &&
+    pcmBuffer.toString('ascii', 8, 12) === 'WAVE'
+  ) {
+    return pcmBuffer;
+  }
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20); // PCM format
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+function parseSampleRateFromMime(mimeType?: string): number {
+  if (!mimeType) return 24000;
+  const m = mimeType.match(/rate=(\d+)/i);
+  const parsed = m ? Number(m[1]) : 24000;
+  return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 48000 ? parsed : 24000;
+}
+
+function getTtsDiskPath(cacheKey: string): string {
+  const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+  return path.join(TTS_DISK_CACHE_DIR, `${hash}.wav`);
+}
+
+function readTtsDiskCache(cacheKey: string): Buffer | null {
+  try {
+    const filePath = getTtsDiskPath(cacheKey);
+    if (!fs.existsSync(filePath)) return null;
+    const buf = fs.readFileSync(filePath);
+    return buf.length > 100 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeTtsDiskCache(cacheKey: string, wavBuffer: Buffer): void {
+  try {
+    fs.mkdirSync(TTS_DISK_CACHE_DIR, { recursive: true });
+    fs.writeFileSync(getTtsDiskPath(cacheKey), wavBuffer);
+    const entries = fs
+      .readdirSync(TTS_DISK_CACHE_DIR)
+      .filter((name) => name.endsWith('.wav'))
+      .map((name) => {
+        const full = path.join(TTS_DISK_CACHE_DIR, name);
+        return { full, mtimeMs: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+    while (entries.length > TTS_DISK_CACHE_MAX_FILES) {
+      const oldest = entries.shift();
+      if (oldest) fs.unlinkSync(oldest.full);
+    }
+  } catch {
+    // Best-effort cache; ignore filesystem errors.
+  }
+}
+
+function createTtsRateLimitError(waitMs: number): Error & { status: number; retryAfterMs: number } {
+  const err = new Error(
+    `Gemini voice daily limit reached. Retry in ${formatShortRetryWindow(waitMs)} or upgrade your API plan.`,
+  ) as Error & { status: number; retryAfterMs: number };
+  err.status = 429;
+  err.retryAfterMs = waitMs;
+  return err;
+}
+
 export async function synthesizeSpeechWav(text: string, lang = 'en-US'): Promise<Buffer> {
   const cleanText = text.trim().slice(0, 750);
   const cacheKey = `${lang}:${cleanText}`;
@@ -819,52 +930,196 @@ export async function synthesizeSpeechWav(text: string, lang = 'en-US'): Promise
     return cached;
   }
 
+  const diskCached = readTtsDiskCache(cacheKey);
+  if (diskCached) {
+    if (ttsCache.size >= 128) {
+      const firstKey = ttsCache.keys().next().value;
+      if (firstKey) ttsCache.delete(firstKey);
+    }
+    ttsCache.set(cacheKey, diskCached);
+    return diskCached;
+  }
+
+  const nowMs = Date.now();
+  const availableModels = pickAvailableTtsModels(GEMINI_TTS_MODELS, ttsModelCooldownUntil, nowMs);
+  if (availableModels.length === 0) {
+    const waitMs = getNextTtsRetryAfterMs(GEMINI_TTS_MODELS, ttsModelCooldownUntil, nowMs);
+    throw createTtsRateLimitError(waitMs);
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
   const audioAi = getAudioGeminiClient();
-  const interaction = await audioAi.interactions.create(
-    {
-      model: 'gemini-3.8-flash-lite-tts',
-      input: [
-        {
-          type: 'text',
-          text: cleanText,
-          annotations: [
-            {
-              type: 'speech_metadata',
-              style: 'Warm, natural, friendly AI companion greeting',
-            },
-          ],
-        },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [
+  let lastErr: unknown = null;
+  let sawRateLimit = false;
+
+  const interactionModelSet = new Set<string>(GEMINI_INTERACTION_TTS_MODELS);
+
+  for (const model of availableModels) {
+    try {
+      let wavBuffer: Buffer | null = null;
+
+      if (interactionModelSet.has(model)) {
+        const interaction = await audioAi.interactions.create(
           {
-            language: lang,
-            voice: 'Kore',
+            model,
+            input: [
+              {
+                type: 'text',
+                text: cleanText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: 'Warm, natural, calm AI companion voice',
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: lang,
+                  voice: 'Kore',
+                },
+              ],
+            },
+            store: false,
           },
-        ],
-      },
-      store: false,
-    },
-    { retries: { strategy: 'none' } } as Parameters<typeof audioAi.interactions.create>[1],
-  );
+          { retries: { strategy: 'none' } } as Parameters<typeof audioAi.interactions.create>[1],
+        );
 
-  const audio = interaction.output_audio;
-  if (!audio?.data) {
-    throw new Error('Gemini TTS returned no audio data.');
+        const audio = interaction.output_audio;
+        if (!audio?.data) {
+          throw new Error(`Gemini TTS model ${model} returned no audio data.`);
+        }
+        wavBuffer = pcmL16ToWav(Buffer.from(audio.data, 'base64'), 24000, 1, 16);
+      } else {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [{ text: cleanText }],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: 'Kore' },
+                  },
+                },
+              },
+            }),
+          },
+        );
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          const errMsg = errBody?.error?.message || `HTTP ${res.status}`;
+          const typedErr = new Error(errMsg) as Error & { status?: number };
+          typedErr.status = res.status;
+          throw typedErr;
+        }
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+          }>;
+        };
+        const inlineData = json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (!inlineData?.data) {
+          throw new Error(`Gemini TTS model ${model} returned no audio data.`);
+        }
+        const sampleRate = parseSampleRateFromMime(inlineData.mimeType);
+        wavBuffer = pcmL16ToWav(Buffer.from(inlineData.data, 'base64'), sampleRate, 1, 16);
+      }
+
+      if (ttsCache.size >= 128) {
+        const firstKey = ttsCache.keys().next().value;
+        if (firstKey) ttsCache.delete(firstKey);
+      }
+      ttsCache.set(cacheKey, wavBuffer);
+      writeTtsDiskCache(cacheKey, wavBuffer);
+      return wavBuffer;
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isTtsRateLimitError(err)) {
+        sawRateLimit = true;
+        const cooldownMs = parseTtsRetryDelayMs(msg);
+        ttsModelCooldownUntil.set(model, Date.now() + cooldownMs);
+        continue;
+      }
+      continue;
+    }
   }
 
-  const wavBuffer = Buffer.from(audio.data, 'base64');
-  if (ttsCache.size > 32) {
-    const firstKey = ttsCache.keys().next().value;
-    if (firstKey) ttsCache.delete(firstKey);
+  if (sawRateLimit || isTtsRateLimitError(lastErr)) {
+    const waitMs = getNextTtsRetryAfterMs(GEMINI_TTS_MODELS, ttsModelCooldownUntil, Date.now());
+    throw createTtsRateLimitError(waitMs);
   }
-  ttsCache.set(cacheKey, wavBuffer);
-  return wavBuffer;
+
+  throw lastErr instanceof Error ? lastErr : new Error('Gemini TTS returned no audio.');
 }
 
 export async function warmGreetingTtsCache(): Promise<void> {
-  if (!process.env.GEMINI_API_KEY) return;
-  const phrases = [`Welcome to ${APP_NAME}`, `Welcome back to ${APP_NAME}`];
-  await Promise.allSettled(phrases.map((p) => synthesizeSpeechWav(p, 'en-US')));
+  // Intentionally no-op: do not spend Gemini TTS free-tier daily quota during server restarts.
+}
+
+const ALLOWED_TRANSCRIBE_MIMES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/aac',
+]);
+
+export function normalizeAudioMime(rawMime: string): string {
+  const base = rawMime.split(';')[0]?.trim().toLowerCase() ?? 'audio/webm';
+  return ALLOWED_TRANSCRIBE_MIMES.has(base) ? base : 'audio/webm';
+}
+
+export async function transcribeAudioText(
+  base64Audio: string,
+  mimeType = 'audio/webm',
+  lang = 'en-US',
+): Promise<string> {
+  const audioAi = getAudioGeminiClient();
+  const cleanMime = normalizeAudioMime(mimeType);
+  const langHint = lang.startsWith('hi')
+    ? 'Hindi or Hinglish'
+    : lang.startsWith('ne')
+      ? 'Nepali or English'
+      : 'English, Hindi, Hinglish, or Nepali';
+
+  const interaction = await audioAi.interactions.create({
+    model: 'gemini-3.5-transcribe',
+    input: [
+      {
+        type: 'audio',
+        data: base64Audio,
+        mime_type: cleanMime,
+      },
+      {
+        type: 'text',
+        text: `Transcribe this spoken audio accurately in its original language (${langHint}). Return only the spoken words with no extra commentary. If there is only silence or background noise, return an empty string.`,
+      },
+    ],
+    store: false,
+  });
+
+  return (interaction.output_text ?? '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
 }

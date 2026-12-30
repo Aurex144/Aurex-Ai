@@ -1,7 +1,7 @@
 import type { HomeworkLevel } from '../../lib/homework';
 
 export type AnimateQuality = 'fast' | 'best';
-export type AnimateDuration = 10 | 15 | 20;
+export type AnimateDuration = 10 | 15 | 20 | 30 | 60;
 export type AnimateEasing =
   | 'spring'
   | 'easeOutCubic'
@@ -11,15 +11,15 @@ export type AnimateEasing =
   | 'linear';
 
 export const ANIMATE_QUALITIES: readonly AnimateQuality[] = ['fast', 'best'] as const;
-export const ANIMATE_DURATIONS: readonly AnimateDuration[] = [10, 15, 20] as const;
+export const ANIMATE_DURATIONS: readonly AnimateDuration[] = [10, 15, 20, 30, 60] as const;
 
-export const DEFAULT_ANIMATE_QUALITY: AnimateQuality = 'fast';
+export const DEFAULT_ANIMATE_QUALITY: AnimateQuality = 'best';
 export const DEFAULT_ANIMATE_DURATION: AnimateDuration = 15;
 export const DEFAULT_ANIMATE_CLASS_LEVEL: HomeworkLevel = '9-10';
 
 export const ANIMATE_MAX_ROUNDS: Record<AnimateQuality, number> = {
   fast: 1,
-  best: 3,
+  best: 2,
 };
 
 /**
@@ -61,6 +61,9 @@ export interface AnimateSceneSpec {
   durationSec: number;
   backgroundColor: string;
   accentColor: string;
+  sceneTheme?: 'nature' | 'water_cycle' | 'space' | 'science' | 'ocean' | 'city' | 'story';
+  cameraMotion?: 'push_in' | 'pan_right' | 'pan_left' | 'pull_out';
+  title?: string;
   narration: string;
   elements: AnimateElementSpec[];
 }
@@ -155,7 +158,11 @@ export function getStoredAnimatePrefs(): AnimatePrefs {
         ? parsed.quality
         : DEFAULT_ANIMATE_QUALITY;
     const duration: AnimateDuration =
-      parsed.duration === 10 || parsed.duration === 15 || parsed.duration === 20
+      parsed.duration === 10 ||
+      parsed.duration === 15 ||
+      parsed.duration === 20 ||
+      parsed.duration === 30 ||
+      parsed.duration === 60
         ? parsed.duration
         : DEFAULT_ANIMATE_DURATION;
     const classLevel: HomeworkLevel =

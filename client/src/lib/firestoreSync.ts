@@ -139,6 +139,105 @@ function timestampToMs(val: unknown): number {
   return Date.now();
 }
 
+const ensuredUserProfiles = new Set<string>();
+const pendingUserProfiles = new Map<string, Promise<void>>();
+const ensuredChatPaths = new Set<string>();
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code ?? '');
+  const msg = String((err as { message?: unknown }).message ?? '');
+  return code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg);
+}
+
+async function getCurrentAuthUser(): Promise<User | null> {
+  try {
+    const { getCurrentFirebaseUser } = await import('./firebase');
+    return getCurrentFirebaseUser();
+  } catch {
+    return null;
+  }
+}
+
+async function ensureParentUserDocExists(uid: string): Promise<void> {
+  if (ensuredUserProfiles.has(uid)) return;
+  const inflight = pendingUserProfiles.get(uid);
+  if (inflight) {
+    await inflight;
+    return;
+  }
+
+  const task = (async () => {
+    const { db, fs } = await getFirestoreSdk();
+    const ref = fs.doc(db, 'users', uid);
+    const snap = await fs.getDoc(ref);
+    if (snap.exists()) {
+      ensuredUserProfiles.add(uid);
+      return;
+    }
+    const authUser = await getCurrentAuthUser();
+    const base = buildUserProfilePayload(
+      {
+        uid,
+        displayName: authUser?.displayName ?? null,
+        email: authUser?.email ?? null,
+        photoURL: authUser?.photoURL ?? null,
+      },
+      {
+        lang: 'en',
+        newsRegion: 'world',
+        theme: 'dark',
+        effects: 'light',
+        hwLevel: '9-10',
+        hwStyle: 'full',
+      },
+    );
+    await fs.setDoc(ref, {
+      ...base,
+      createdAt: fs.serverTimestamp(),
+      updatedAt: fs.serverTimestamp(),
+    });
+    ensuredUserProfiles.add(uid);
+  })().finally(() => {
+    pendingUserProfiles.delete(uid);
+  });
+
+  pendingUserProfiles.set(uid, task);
+  await task;
+}
+
+async function ensureParentChatDocExists(
+  uid: string,
+  chatId: string,
+  parentChat?: Partial<Pick<ChatRecord, 'title' | 'mode'>>,
+): Promise<void> {
+  const key = `${uid}/${chatId}`;
+  if (ensuredChatPaths.has(key)) return;
+
+  const { db, fs } = await getFirestoreSdk();
+  const chatRef = fs.doc(db, 'users', uid, 'chats', chatId);
+  const snap = await fs.getDoc(chatRef);
+  if (snap.exists()) {
+    ensuredChatPaths.add(key);
+    return;
+  }
+
+  await ensureParentUserDocExists(uid);
+  const payload = buildUserChatPayload(uid, {
+    id: chatId,
+    title: parentChat?.title || 'New chat',
+    mode: parentChat?.mode || 'chat',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  await fs.setDoc(chatRef, {
+    ...payload,
+    createdAt: fs.serverTimestamp(),
+    updatedAt: fs.serverTimestamp(),
+  });
+  ensuredChatPaths.add(key);
+}
+
 export async function ensureCloudUserProfile(
   user: User,
   localPrefs: SyncedUserPreferences,
@@ -157,9 +256,11 @@ export async function ensureCloudUserProfile(
         createdAt: fs.serverTimestamp(),
         updatedAt: fs.serverTimestamp(),
       });
+      ensuredUserProfiles.add(uid);
       return null;
     }
 
+    ensuredUserProfiles.add(uid);
     const data = snap.data() as Partial<SyncedUserPreferences>;
     return {
       lang: data.lang,
@@ -192,8 +293,10 @@ export async function updateCloudUserPreferences(
         createdAt: fs.serverTimestamp(),
         updatedAt: fs.serverTimestamp(),
       });
+      ensuredUserProfiles.add(uid);
       return;
     }
+    ensuredUserProfiles.add(uid);
     await fs.updateDoc(ref, {
       displayName: payload.displayName,
       ...(payload.email ? { email: payload.email } : {}),
@@ -217,11 +320,12 @@ export async function syncChatToCloud(uid: string, chat: ChatRecord): Promise<vo
   const path = `users/${cleanUid}/chats/${cleanChatId}`;
   const payload = buildUserChatPayload(cleanUid, chat);
 
-  try {
+  const writeChat = async () => {
     const { db, fs } = await getFirestoreSdk();
     const ref = fs.doc(db, 'users', cleanUid, 'chats', cleanChatId);
     const snap = await fs.getDoc(ref);
     if (!snap.exists()) {
+      await ensureParentUserDocExists(cleanUid);
       await fs.setDoc(ref, {
         ...payload,
         createdAt: fs.serverTimestamp(),
@@ -234,7 +338,22 @@ export async function syncChatToCloud(uid: string, chat: ChatRecord): Promise<vo
         updatedAt: fs.serverTimestamp(),
       });
     }
+    ensuredChatPaths.add(`${cleanUid}/${cleanChatId}`);
+  };
+
+  try {
+    await writeChat();
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      try {
+        ensuredUserProfiles.delete(cleanUid);
+        await ensureParentUserDocExists(cleanUid);
+        await writeChat();
+        return;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.WRITE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -265,20 +384,26 @@ export async function deleteChatFromCloud(uid: string, chatId: string): Promise<
     if (chatSnap.exists()) {
       await fs.deleteDoc(chatRef);
     }
+    ensuredChatPaths.delete(`${cleanUid}/${cleanChatId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${chatPath} (${messagesPath})`);
   }
 }
 
-export async function syncMessageToCloud(uid: string, message: MessageRecord): Promise<void> {
+export async function syncMessageToCloud(
+  uid: string,
+  message: MessageRecord,
+  parentChat?: Partial<Pick<ChatRecord, 'title' | 'mode'>>,
+): Promise<void> {
   const cleanUid = sanitizeFirestoreId(uid, 'user');
   const cleanChatId = sanitizeFirestoreId(message.chatId, 'chat');
   const cleanMsgId = sanitizeFirestoreId(message.id, 'msg');
   const path = `users/${cleanUid}/chats/${cleanChatId}/messages/${cleanMsgId}`;
   const payload = buildUserMessagePayload(cleanUid, message);
 
-  try {
+  const writeMessage = async () => {
     const { db, fs } = await getFirestoreSdk();
+    await ensureParentChatDocExists(cleanUid, cleanChatId, parentChat);
     const ref = fs.doc(db, 'users', cleanUid, 'chats', cleanChatId, 'messages', cleanMsgId);
     const snap = await fs.getDoc(ref);
     if (!snap.exists()) {
@@ -294,7 +419,22 @@ export async function syncMessageToCloud(uid: string, message: MessageRecord): P
         ...(payload.imageId ? { imageId: payload.imageId } : {}),
       });
     }
+  };
+
+  try {
+    await writeMessage();
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      try {
+        ensuredUserProfiles.delete(cleanUid);
+        ensuredChatPaths.delete(`${cleanUid}/${cleanChatId}`);
+        await ensureParentChatDocExists(cleanUid, cleanChatId, parentChat);
+        await writeMessage();
+        return;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.WRITE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

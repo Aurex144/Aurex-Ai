@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { HomeworkLevel } from '../../lib/homework';
 import { checkImagePromptSafetyLocal } from '../image/puterImage';
 import {
@@ -15,6 +15,7 @@ import {
   selectRelevantLessons,
 } from './lessons';
 import { renderThreePreviewFrames } from './renderer';
+import { detectSceneTheme, pickCameraMotion } from './sceneArt';
 import {
   ANIMATE_MAX_ROUNDS,
   BUILT_IN_MOTION_KNOWLEDGE,
@@ -23,31 +24,117 @@ import {
   type AnimateQuality,
   type AnimateResultRecord,
   type AnimateReviewResult,
+  type AnimateSceneSpec,
   type AnimateSpec,
 } from './types';
 
 export interface AnimateProgressState {
   active: boolean;
+  chatId: string;
   label: string;
+  percent: number;
+}
+
+const VALID_THEMES = new Set<NonNullable<AnimateSceneSpec['sceneTheme']>>([
+  'nature',
+  'water_cycle',
+  'space',
+  'science',
+  'ocean',
+  'city',
+  'story',
+]);
+
+const VALID_CAMERAS = new Set<NonNullable<AnimateSceneSpec['cameraMotion']>>([
+  'push_in',
+  'pan_right',
+  'pan_left',
+  'pull_out',
+]);
+
+function ensureIllustratedScenes(spec: AnimateSpec, prompt: string): AnimateSpec {
+  const fallbackTheme = detectSceneTheme(undefined, `${prompt} ${spec.title ?? ''}`);
+  return {
+    ...spec,
+    scenes: spec.scenes.map((scene, idx) => {
+      const explicitTheme =
+        scene.sceneTheme && VALID_THEMES.has(scene.sceneTheme) ? scene.sceneTheme : undefined;
+      const sceneHint = `${scene.title ?? ''} ${scene.narration ?? ''}`;
+      const inferredFromScene = detectSceneTheme(explicitTheme, sceneHint);
+      const sceneTheme =
+        explicitTheme ?? (inferredFromScene !== 'story' ? inferredFromScene : fallbackTheme);
+      const cameraMotion =
+        scene.cameraMotion && VALID_CAMERAS.has(scene.cameraMotion)
+          ? scene.cameraMotion
+          : pickCameraMotion(scene.cameraMotion, idx);
+      return {
+        ...scene,
+        sceneTheme,
+        cameraMotion,
+        title: (scene.title || spec.title || prompt).trim().slice(0, 64),
+      };
+    }),
+  };
 }
 
 interface UseAnimateLoopOptions {
   onSuccess: (result: AnimateResultRecord) => void;
-  onError: (message: string) => void;
+  onError: (message: string, chatId?: string) => void;
 }
 
 export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
-  const [progress, setProgress] = useState<AnimateProgressState>({
-    active: false,
-    label: '',
-  });
-  const abortRef = useRef<AbortController | null>(null);
+  const [jobsByChat, setJobsByChat] = useState<Record<string, AnimateProgressState>>({});
+  const controllersRef = useRef<Map<string, AbortController>>(new Map());
+  const onSuccessRef = useRef(onSuccess);
+  const onErrorRef = useRef(onError);
+  onSuccessRef.current = onSuccess;
+  onErrorRef.current = onError;
 
-  const cancel = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setProgress({ active: false, label: '' });
+  const setJob = useCallback((chatId: string, state: AnimateProgressState | null) => {
+    setJobsByChat((prev) => {
+      if (!state) {
+        if (!(chatId in prev)) return prev;
+        const next = { ...prev };
+        delete next[chatId];
+        return next;
+      }
+      return { ...prev, [chatId]: state };
+    });
   }, []);
+
+  /**
+   * Cancel a specific chat's animation job. If no chatId is provided, cancels all running jobs.
+   * Switching chats or sending the app to background NEVER calls this automatically.
+   */
+  const cancel = useCallback(
+    (chatId?: string) => {
+      if (chatId) {
+        const controller = controllersRef.current.get(chatId);
+        if (controller) {
+          controller.abort();
+          controllersRef.current.delete(chatId);
+        }
+        setJob(chatId, null);
+        return;
+      }
+      for (const [, controller] of controllersRef.current) {
+        controller.abort();
+      }
+      controllersRef.current.clear();
+      setJobsByChat({});
+    },
+    [setJob],
+  );
+
+  const isChatActive = useCallback(
+    (chatId: string | null | undefined) => Boolean(chatId && jobsByChat[chatId]?.active),
+    [jobsByChat],
+  );
+
+  const progress = useMemo<AnimateProgressState>(() => {
+    const firstActive = Object.values(jobsByChat).find((j) => j.active);
+    return firstActive ?? { active: false, chatId: '', label: '', percent: 0 };
+  }, [jobsByChat]);
 
   /**
    * Optional daily web-learning helper (only runs if the student enabled the
@@ -81,24 +168,34 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
     }) => {
       const safety = checkImagePromptSafetyLocal(params.prompt);
       if (!safety.allowed) {
-        onError(
+        onErrorRef.current(
           safety.suggestion
             ? `${safety.message} ${safety.suggestion}`
             : safety.message || "I can't animate that topic in AUREX.",
+          params.chatId,
         );
         return;
       }
 
-      abortRef.current?.abort();
+      // Only cancel an existing job on THIS exact chat — never cancel jobs in other chats!
+      const prevController = controllersRef.current.get(params.chatId);
+      if (prevController) {
+        prevController.abort();
+      }
       const controller = new AbortController();
-      abortRef.current = controller;
+      controllersRef.current.set(params.chatId, controller);
       const { signal } = controller;
 
       const maxRounds = ANIMATE_MAX_ROUNDS[params.quality];
       let tempFrames: string[] = [];
 
       try {
-        setProgress({ active: true, label: 'Designing your lesson animation…' });
+        setJob(params.chatId, {
+          active: true,
+          chatId: params.chatId,
+          label: 'Designing illustrated 2D scenes…',
+          percent: 18,
+        });
 
         // Inject top 10 most relevant saved lessons + built-in motion knowledge
         const savedLessons = loadAnimateLessons();
@@ -111,7 +208,7 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
           void maybeRefreshWebLessons(signal);
         }
 
-        // Step 1: Generate initial scene spec
+        // Step 1: Generate initial illustrated scene spec
         let currentSpec: AnimateSpec;
         try {
           const generated = await fetchJsonWithBackoff<{ spec?: AnimateSpec }>(
@@ -120,10 +217,12 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
               prompt: params.prompt,
               classLevel: params.classLevel,
               targetDurationSec: params.duration,
+              quality: params.quality === 'fast' ? 'fast' : 'max_ultra',
               motionKnowledge: BUILT_IN_MOTION_KNOWLEDGE,
               lessons: relevantLessons,
             },
             signal,
+            { maxRetries: 1, baseDelayMs: 600 },
           );
           currentSpec =
             generated.spec && Array.isArray(generated.spec.scenes) && generated.spec.scenes.length > 0
@@ -139,6 +238,8 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
           currentSpec = buildFallbackAnimateSpec(params.prompt, params.classLevel, params.duration);
         }
 
+        currentSpec = ensureIllustratedScenes(currentSpec, params.prompt);
+
         let bestSpec = currentSpec;
         let bestRank = -1;
         let bestLessons: string[] = [];
@@ -148,18 +249,21 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
           if (signal.aborted) return;
           roundsRun = round;
 
-          setProgress({
+          const basePct = 40 + Math.round(((round - 1) / Math.max(1, maxRounds)) * 45);
+          setJob(params.chatId, {
             active: true,
+            chatId: params.chatId,
             label:
               maxRounds > 1
                 ? `Polishing motion and facts (${round} of ${maxRounds})…`
                 : 'Checking motion, layout, and facts…',
+            percent: basePct,
           });
 
           // Step 2: Deterministic code checks
           const issues = runAnimateCodeChecks(currentSpec);
 
-          // Step 3: Render 3 preview frames & request vision rubric score (internal only)
+          // Step 3 & 4: Run vision preview review + factcheck IN PARALLEL to cut latency in half
           tempFrames = renderThreePreviewFrames(currentSpec);
           let review: AnimateReviewResult = {
             score: issues.length === 0 ? 8.2 : 6.4,
@@ -173,59 +277,60 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
             fixes: [],
             lessons: [],
           };
-
-          if (tempFrames.length > 0) {
-            try {
-              const revResp = await fetchJsonWithBackoff<{ review?: AnimateReviewResult }>(
-                '/api/animate/review',
-                {
-                  frames: tempFrames,
-                  prompt: params.prompt,
-                  classLevel: params.classLevel,
-                },
-                signal,
-              );
-              if (revResp?.review) review = revResp.review;
-            } catch (err) {
-              if (err instanceof RateLimitError) throw err;
-              if (signal.aborted) return;
-            } finally {
-              // Discard AUREX's temporary preview frames immediately after review
-              tempFrames.length = 0;
-            }
-          }
-
-          // Step 4: Fact check against chosen class level
           let factCheck: AnimateFactCheckResult = {
             ok: true,
             flaggedClaims: [],
             revisedNarrations: [],
           };
-          try {
-            const fcResp = await fetchJsonWithBackoff<{ factCheck?: AnimateFactCheckResult }>(
-              '/api/animate/factcheck',
-              {
-                classLevel: params.classLevel,
-                scenes: currentSpec.scenes,
-              },
-              signal,
-            );
-            if (fcResp?.factCheck) factCheck = fcResp.factCheck;
-          } catch (err) {
+
+          const reviewPromise =
+            params.quality === 'fast' || tempFrames.length === 0
+              ? Promise.resolve(null)
+              : fetchJsonWithBackoff<{ review?: AnimateReviewResult }>(
+                  '/api/animate/review',
+                  {
+                    frames: tempFrames,
+                    prompt: params.prompt,
+                    classLevel: params.classLevel,
+                  },
+                  signal,
+                  { maxRetries: 1, baseDelayMs: 400 },
+                ).catch((err) => {
+                  if (err instanceof RateLimitError) throw err;
+                  return null;
+                });
+
+          const factPromise = fetchJsonWithBackoff<{ factCheck?: AnimateFactCheckResult }>(
+            '/api/animate/factcheck',
+            {
+              classLevel: params.classLevel,
+              scenes: currentSpec.scenes,
+            },
+            signal,
+            { maxRetries: 1, baseDelayMs: 400 },
+          ).catch((err) => {
             if (err instanceof RateLimitError) throw err;
+            return null;
+          });
+
+          try {
+            const [revResp, fcResp] = await Promise.all([reviewPromise, factPromise]);
             if (signal.aborted) return;
+            if (revResp?.review) review = revResp.review;
+            if (fcResp?.factCheck) factCheck = fcResp.factCheck;
+          } finally {
+            // Discard temporary preview frames immediately after review
+            tempFrames.length = 0;
           }
 
-          // Apply softened/corrected narrations straight onto currentSpec when supplied
           if (factCheck.revisedNarrations.length > 0) {
             const nextScenes = currentSpec.scenes.map((scene, idx) => {
               const revised = factCheck.revisedNarrations.find((n) => n.sceneIndex === idx);
               return revised?.narration ? { ...scene, narration: revised.narration } : scene;
             });
-            currentSpec = { ...currentSpec, scenes: nextScenes };
+            currentSpec = ensureIllustratedScenes({ ...currentSpec, scenes: nextScenes }, params.prompt);
           }
 
-          // Track the highest-quality version (never exposing scores/critiques to the student)
           const rank =
             review.score - issues.length * 0.6 - factCheck.flaggedClaims.length * 0.5;
           if (rank > bestRank) {
@@ -235,15 +340,16 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
           }
 
           const passedQuality =
-            review.score >= 8 && issues.length === 0 && factCheck.ok;
+            review.score >= 7.2 && issues.length === 0 && factCheck.ok;
           if (passedQuality || round >= maxRounds) {
             break;
           }
 
-          // Step 5: Revise spec using code issues, 3 short vision fixes, and fact flags
-          setProgress({
+          setJob(params.chatId, {
             active: true,
+            chatId: params.chatId,
             label: `Refining details (${round + 1} of ${maxRounds})…`,
+            percent: Math.min(92, basePct + 22),
           });
 
           try {
@@ -257,17 +363,21 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
                 motionKnowledge: BUILT_IN_MOTION_KNOWLEDGE,
               },
               signal,
+              { maxRetries: 1, baseDelayMs: 400 },
             );
             if (
               reviseResp?.spec &&
               Array.isArray(reviseResp.spec.scenes) &&
               reviseResp.spec.scenes.length > 0
             ) {
-              currentSpec = {
-                ...reviseResp.spec,
-                classLevel: params.classLevel,
-                targetDurationSec: params.duration,
-              };
+              currentSpec = ensureIllustratedScenes(
+                {
+                  ...reviseResp.spec,
+                  classLevel: params.classLevel,
+                  targetDurationSec: params.duration,
+                },
+                params.prompt,
+              );
             } else {
               break;
             }
@@ -278,7 +388,6 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
           }
         }
 
-        // Store at most 2 short anonymized lessons after this request (max 30 in localStorage)
         if (bestLessons.length > 0) {
           recordAnimateLessons(bestLessons, 'loop', 2);
         }
@@ -289,37 +398,40 @@ export function useAnimateLoop({ onSuccess, onError }: UseAnimateLoopOptions) {
           prompt: params.prompt,
           classLevel: params.classLevel,
           quality: params.quality,
-          spec: bestSpec,
+          spec: ensureIllustratedScenes(bestSpec, params.prompt),
           roundsRun,
           createdAt: Date.now(),
         };
 
-        setProgress({ active: false, label: '' });
-        onSuccess(result);
+        setJob(params.chatId, null);
+        onSuccessRef.current(result);
       } catch (err) {
         if (signal.aborted) return;
-        setProgress({ active: false, label: '' });
+        setJob(params.chatId, null);
         if (err instanceof RateLimitError) {
-          onError(FRIENDLY_QUOTA_MESSAGE);
+          onErrorRef.current(FRIENDLY_QUOTA_MESSAGE, params.chatId);
           return;
         }
-        onError(
+        onErrorRef.current(
           err instanceof Error
             ? err.message
             : 'Could not create this animation right now. Please try again.',
+          params.chatId,
         );
       } finally {
         tempFrames.length = 0;
-        if (abortRef.current === controller) {
-          abortRef.current = null;
+        if (controllersRef.current.get(params.chatId) === controller) {
+          controllersRef.current.delete(params.chatId);
         }
       }
     },
-    [maybeRefreshWebLessons, onError, onSuccess],
+    [maybeRefreshWebLessons, setJob],
   );
 
   return {
     progress,
+    jobsByChat,
+    isChatActive,
     runAnimateRequest,
     cancel,
   };

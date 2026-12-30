@@ -19,9 +19,23 @@ ttsRouter.get('/', async (req, res) => {
     res.setHeader('Content-Length', String(wavBuffer.length));
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(wavBuffer);
-  } catch {
-    // Signal client voice layer to fall back immediately to browser speechSynthesis without network errors
-    res.setHeader('X-TTS-Fallback', 'browser');
-    res.status(204).end();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const typed = err as { status?: number; retryAfterMs?: number };
+    const isRateLimit = typed?.status === 429 || /429|rate limit|quota/i.test(msg);
+    if (isRateLimit) {
+      const retryAfterMs =
+        typeof typed.retryAfterMs === 'number' && typed.retryAfterMs > 0
+          ? typed.retryAfterMs
+          : 60_000;
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+      res.status(429).json({
+        error: msg || 'Gemini voice quota reached right now. Please try again later.',
+        retryAfterMs,
+      });
+      return;
+    }
+    console.error('[tts] Gemini TTS failed:', msg);
+    res.status(502).json({ error: 'Gemini voice is temporarily unavailable.' });
   }
 });

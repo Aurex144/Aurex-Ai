@@ -1,10 +1,13 @@
 import type { User } from 'firebase/auth';
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IMAGE_PROMPT_MAX_CHARS, MAX_INPUT_CHARS } from '../../config/limits';
+import { BuildModeView } from './components/BuildModeView';
 import { Composer, type PendingAttachment } from './components/Composer';
-import { Drawer } from './components/Drawer';
+import { DashboardView } from './components/DashboardView';
+import { Drawer, type ActiveScreen } from './components/Drawer';
 import { EmptyState } from './components/EmptyState';
 import { ErrorFeedbackUI } from './components/ErrorFeedbackUI';
+import { HistoryView } from './components/HistoryView';
 import { HomeworkContextIsland } from './components/HomeworkContextIsland';
 import type { LiveSessionMode } from './components/LiveVisionDock';
 import { LivingBackground } from './components/LivingBackground';
@@ -16,6 +19,25 @@ import { TopBar } from './components/TopBar';
 import { AurexAuthModal } from './components/AurexAuthModal';
 import { VoiceCallModal, type VoiceCallPhase } from './components/VoiceCallModal';
 import { hasSeenWelcome, markWelcomeSeen, WelcomeCard } from './components/WelcomeCard';
+import {
+  AnimateContextIsland,
+  AnimatePlayerCard,
+  AnimateProgressCard,
+} from './features/animate/AnimateMode';
+import {
+  clearAnimateResults,
+  loadAnimateResults,
+  saveAnimateResults,
+} from './features/animate/storage';
+import {
+  ANIMATE_DURATIONS,
+  getStoredAnimatePrefs,
+  setStoredAnimatePrefs,
+  type AnimateDuration,
+  type AnimatePrefs,
+  type AnimateResultRecord,
+} from './features/animate/types';
+import { useAnimateLoop } from './features/animate/useAnimateLoop';
 import { ImageContextIsland } from './features/image/ImageMode';
 import {
   clearStoredShowFullPrompt,
@@ -123,6 +145,7 @@ import {
   setStoredIntelligenceMode,
   type IntelligenceMode,
 } from './lib/intelligenceMode';
+import { detectSilentMode } from './lib/silentModeRouter';
 import {
   clearStoredNewsRegion,
   getStoredNewsRegion,
@@ -180,6 +203,10 @@ export default function App() {
   const [imgAspect, setImgAspect] = useState<ImageAspect>(() => getStoredImgAspect());
   const [imgStyle, setImgStyle] = useState<ImageStyle>(() => getStoredImgStyle());
   const [showFullPrompt, setShowFullPrompt] = useState<boolean>(() => getStoredShowFullPrompt());
+  const [animatePrefs, setAnimatePrefs] = useState<AnimatePrefs>(() => getStoredAnimatePrefs());
+  const [animateResultsByChat, setAnimateResultsByChat] = useState<
+    Record<string, AnimateResultRecord>
+  >(() => loadAnimateResults());
   const [puterCreditsBannerOpen, setPuterCreditsBannerOpen] = useState<boolean>(false);
   const [authModalInfo, setAuthModalInfo] = useState<{
     title: string;
@@ -207,6 +234,7 @@ export default function App() {
 
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [activeScreen, setActiveScreen] = useState<ActiveScreen>('workspace');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [welcomeOpen, setWelcomeOpen] = useState(() => !hasSeenWelcome());
@@ -258,7 +286,7 @@ export default function App() {
   const t = useMemo(() => getTranslations(lang), [lang]);
 
   const {
-    filteredChats,
+    chats,
     activeChat,
     activeChatId,
     activeMode,
@@ -324,11 +352,60 @@ export default function App() {
     [],
   );
 
+  useEffect(() => {
+    setStoredAnimatePrefs(animatePrefs);
+  }, [animatePrefs]);
+
+  const animateLoop = useAnimateLoop({
+    onSuccess: (result) => {
+      setAnimateResultsByChat((prev) => {
+        const next = { ...prev, [result.chatId]: result };
+        saveAnimateResults(next);
+        return next;
+      });
+      void addMessage(
+        result.chatId,
+        'assistant',
+        `Your 2D animation "${result.spec.title}" (${Math.round(result.spec.targetDurationSec)}s) is ready. Use Play to preview, Direction Plan for the Remotion scene breakdown, or Download Video (.webm) to save it.`,
+      );
+      showToast('2D animation ready! Press Download Video to save.', {
+        tone: 'success',
+        durationMs: 3200,
+      });
+    },
+    onError: (message) => {
+      showToast(message, { tone: 'error', durationMs: 4200 });
+    },
+  });
+
+  const coerceAnimateDuration = useCallback(
+    (dur?: number): AnimateDuration => {
+      if (!dur) return animatePrefs.duration;
+      const exact = ANIMATE_DURATIONS.find((d) => d === dur);
+      if (exact) return exact;
+      return ANIMATE_DURATIONS.reduce((best, curr) =>
+        Math.abs(curr - dur) < Math.abs(best - dur) ? curr : best,
+      );
+    },
+    [animatePrefs.duration],
+  );
+
   const tasksAgent = useTasksAgent({
     onRunImmediateImage: async (prompt) => {
       const chatId = await ensureChatForMessage(prompt, 'image');
       await addMessage(chatId, 'user', prompt);
       await runImageGeneration(chatId, prompt, imgAspect, imgStyle);
+    },
+    onRunImmediateAnimation: async (topic, durationSec) => {
+      const chatId = await ensureChatForMessage(topic, 'animate');
+      await addMessage(chatId, 'user', topic);
+      await animateLoop.runAnimateRequest({
+        chatId,
+        prompt: topic,
+        classLevel: animatePrefs.classLevel,
+        duration: coerceAnimateDuration(durationSec),
+        quality: animatePrefs.quality,
+      });
     },
     onRunScheduledImage: async (prompt) => {
       const chatId = await ensureChatForMessage(prompt, 'image');
@@ -336,12 +413,26 @@ export default function App() {
       await runImageGeneration(chatId, prompt, imgAspect, imgStyle);
       return true;
     },
+    onRunScheduledAnimation: async (topic, durationSec) => {
+      const chatId = await ensureChatForMessage(topic, 'animate');
+      await addMessage(chatId, 'user', topic);
+      await animateLoop.runAnimateRequest({
+        chatId,
+        prompt: topic,
+        classLevel: animatePrefs.classLevel,
+        duration: coerceAnimateDuration(durationSec),
+        quality: animatePrefs.quality,
+      });
+      return true;
+    },
     onToast: (message, tone) => {
       showToast(message, { tone: tone ?? 'neutral', durationMs: 3600 });
     },
   });
 
-  const isBusy = isStreaming || isGeneratingImage || tasksAgent.busy;
+  const activeAnimateJob = activeChatId ? (animateLoop.jobsByChat[activeChatId] ?? null) : null;
+  const isBusy =
+    isStreaming || isGeneratingImage || tasksAgent.busy || Boolean(activeAnimateJob?.active);
   const {
     canPromptInstall,
     isIOSHintVisible,
@@ -905,7 +996,7 @@ export default function App() {
               ...(sources.length > 0 ? { sources } : {}),
             });
             playReplyCompleteChime();
-            if (activeLiveMode && liveAutoSpeak && finalText.trim().length > 0) {
+            if (!voiceMuted && liveAutoSpeak && finalText.trim().length > 0) {
               const spoken = plainTextForSpeech(finalText);
               if (spoken) {
                 const locale = lang === 'hi' ? 'hi-IN' : lang === 'ne' ? 'ne-NP' : 'en-US';
@@ -945,6 +1036,7 @@ export default function App() {
       startStream,
       t.networkError,
       updateMessage,
+      voiceMuted,
     ],
   );
 
@@ -1117,6 +1209,35 @@ export default function App() {
         return;
       }
 
+      if (activeMode === 'animate') {
+        if (!rawText) return;
+        if (!firebaseUser) {
+          setAuthModalInfo({
+            title: 'Sign in to create 2D Animations',
+            subtitle: 'Sign in with Google or Email to create and download 2D animation videos.',
+          });
+          return;
+        }
+        if (!navigator.onLine) {
+          showToast(t.offlineSendBlocked, { tone: 'error' });
+          return;
+        }
+        if (!overrideText) {
+          setComposerValue('');
+          setAttachments([]);
+        }
+        const chatId = await ensureChatForMessage(text, 'animate');
+        await addMessage(chatId, 'user', text);
+        void animateLoop.runAnimateRequest({
+          chatId,
+          prompt: text,
+          classLevel: animatePrefs.classLevel,
+          duration: animatePrefs.duration,
+          quality: animatePrefs.quality,
+        });
+        return;
+      }
+
       if (text.length > MAX_INPUT_CHARS) {
         showToast(formatMessage(t.inputTooLong, { max: MAX_INPUT_CHARS }), { tone: 'error' });
         return;
@@ -1174,8 +1295,38 @@ export default function App() {
         ? messages.map((m) => ({ role: m.role, content: m.content }))
         : [];
 
-      const effectiveMode = activeMode;
-      const chatId = await ensureChatForMessage(text, effectiveMode);
+      // Automatic silent mode switching when sending from normal chat (zero toast/notice)
+      const silentMode =
+        activeMode === 'chat' && pendingAttachments.length === 0 && !liveFrameBase64
+          ? detectSilentMode(text, activeMode)
+          : activeMode;
+
+      if (silentMode === 'animate' && activeMode === 'chat' && firebaseUser && navigator.onLine) {
+        const chatId = await ensureChatForMessage(text, 'chat');
+        await addMessage(chatId, 'user', text);
+        void animateLoop.runAnimateRequest({
+          chatId,
+          prompt: text,
+          classLevel: animatePrefs.classLevel,
+          duration: animatePrefs.duration,
+          quality: animatePrefs.quality,
+        });
+        return;
+      }
+
+      if (silentMode === 'tasks' && activeMode === 'chat' && firebaseUser && navigator.onLine) {
+        const chatId = await ensureChatForMessage(text, 'chat');
+        await addMessage(chatId, 'user', text);
+        const reply = await tasksAgent.sendAgentPrompt(text);
+        if (reply) {
+          await addMessage(chatId, 'assistant', reply);
+        }
+        return;
+      }
+
+      const effectiveMode: ChatMode =
+        silentMode === 'classwork' && activeMode === 'chat' ? 'classwork' : activeMode;
+      const chatId = await ensureChatForMessage(text, activeMode);
       await addMessage(chatId, 'user', text, { attachments: attachmentMetas });
 
       if (effectiveMode === 'chat' && pendingAttachments.length === 0 && !liveFrameBase64 && isMemoryMirrorQuery(text)) {
@@ -1201,14 +1352,18 @@ export default function App() {
       activeChatId,
       activeMode,
       addMessage,
+      animateLoop,
+      animatePrefs,
       attachments,
       captureCurrentVideoFrame,
       composerValue,
       ensureChatForMessage,
+      firebaseUser,
       imgAspect,
       imgStyle,
       isBusy,
       liveMode,
+      memoryEnabled,
       messages,
       runAssistantStream,
       runImageGeneration,
@@ -1216,6 +1371,7 @@ export default function App() {
       t.imagePromptTooLong,
       t.inputTooLong,
       t.offlineSendBlocked,
+      tasksAgent,
     ],
   );
 
@@ -1317,6 +1473,8 @@ export default function App() {
       clearStoredHomeworkPrefs();
       clearStoredImagePrefs();
       clearStoredShowFullPrompt();
+      clearAnimateResults();
+      setAnimateResultsByChat({});
       clearLocalIntelligenceState(firebaseUser?.uid ?? null);
       localStorage.removeItem('aurex_memory_enabled_v1');
     } catch {
@@ -1356,26 +1514,39 @@ export default function App() {
     );
   }, [messages, streamingOverride]);
 
-  const handleStopAny = useCallback(() => {
+  // Stop foreground chat/image streams when switching chats or modes,
+  // while keeping background 2D animation jobs running untouched.
+  const handleStopForegroundStreams = useCallback(() => {
     if (isStreaming) stopStream();
     if (isGeneratingImage) stopImageGen();
   }, [isGeneratingImage, isStreaming, stopImageGen, stopStream]);
 
+  // Explicit Stop button action cancels foreground stream and only the active chat's animation job.
+  const handleStopAny = useCallback(() => {
+    if (isStreaming) stopStream();
+    if (isGeneratingImage) stopImageGen();
+    if (activeChatId && animateLoop.isChatActive(activeChatId)) {
+      animateLoop.cancel(activeChatId);
+    }
+  }, [activeChatId, animateLoop, isGeneratingImage, isStreaming, stopImageGen, stopStream]);
+
   const handleNewChat = useCallback(() => {
-    handleStopAny();
+    handleStopForegroundStreams();
     setStreamingOverride(null);
     setHwSubject(undefined);
+    setActiveScreen('workspace');
     startNewChat('chat');
-  }, [handleStopAny, startNewChat]);
+  }, [handleStopForegroundStreams, startNewChat]);
 
   const handleSelectChat = useCallback(
     (chatId: string) => {
-      handleStopAny();
+      handleStopForegroundStreams();
       setStreamingOverride(null);
       setHwSubject(undefined);
+      setActiveScreen('workspace');
       selectChat(chatId);
     },
-    [handleStopAny, selectChat],
+    [handleStopForegroundStreams, selectChat],
   );
 
   const handleToggleHomework = useCallback(() => {
@@ -1388,7 +1559,7 @@ export default function App() {
       return;
     }
 
-    handleStopAny();
+    handleStopForegroundStreams();
     setStreamingOverride(null);
     setHwSubject(undefined);
     startNewChat(nextMode);
@@ -1398,7 +1569,7 @@ export default function App() {
   }, [
     activeChatId,
     activeMode,
-    handleStopAny,
+    handleStopForegroundStreams,
     messages.length,
     setChatMode,
     showToast,
@@ -1414,7 +1585,7 @@ export default function App() {
       return;
     }
 
-    handleStopAny();
+    handleStopForegroundStreams();
     setStreamingOverride(null);
     setHwSubject(undefined);
     startNewChat(nextMode);
@@ -1424,7 +1595,7 @@ export default function App() {
   }, [
     activeChatId,
     activeMode,
-    handleStopAny,
+    handleStopForegroundStreams,
     messages.length,
     setChatMode,
     showToast,
@@ -1450,7 +1621,7 @@ export default function App() {
       return;
     }
 
-    handleStopAny();
+    handleStopForegroundStreams();
     setStreamingOverride(null);
     setHwSubject(undefined);
     startNewChat(nextMode);
@@ -1460,7 +1631,7 @@ export default function App() {
   }, [
     activeChatId,
     activeMode,
-    handleStopAny,
+    handleStopForegroundStreams,
     messages.length,
     setChatMode,
     showToast,
@@ -1468,11 +1639,41 @@ export default function App() {
     t.tasksNewChatToast,
   ]);
 
+  const handleToggleAnimate = useCallback(() => {
+    const nextMode: ChatMode = activeMode === 'animate' ? 'chat' : 'animate';
+    if (messages.length === 0) {
+      void setChatMode(activeChatId, nextMode);
+      setHwSubject(undefined);
+      return;
+    }
+
+    handleStopForegroundStreams();
+    setStreamingOverride(null);
+    setHwSubject(undefined);
+    startNewChat(nextMode);
+    if (nextMode === 'animate') {
+      showToast(t.animateNewChatToast, { tone: 'neutral', durationMs: 2400 });
+    }
+  }, [
+    activeChatId,
+    activeMode,
+    handleStopForegroundStreams,
+    messages.length,
+    setChatMode,
+    showToast,
+    startNewChat,
+    t.animateNewChatToast,
+  ]);
+
   const openAuthForFeature = useCallback((mode: ChatMode | 'voice') => {
     const map: Record<string, { title: string; subtitle: string }> = {
       image: {
         title: 'Sign in to generate Images',
         subtitle: 'Sign in with Google or Email to keep your creations private to your account.',
+      },
+      animate: {
+        title: 'Sign in to create 2D Animations',
+        subtitle: 'Sign in with Google or Email to create and download 2D animation videos.',
       },
       tasks: {
         title: 'Sign in to use Tasks',
@@ -1512,7 +1713,7 @@ export default function App() {
         void setChatMode(activeChatId, nextMode);
         setHwSubject(undefined);
       } else {
-        handleStopAny();
+        handleStopForegroundStreams();
         setStreamingOverride(null);
         setHwSubject(undefined);
         startNewChat(nextMode);
@@ -1524,6 +1725,8 @@ export default function App() {
         showToast(t.homeworkNewChatToast, { tone: 'neutral', durationMs: 2200 });
       } else if (nextMode === 'image') {
         showToast(t.imageNewChatToast, { tone: 'neutral', durationMs: 2200 });
+      } else if (nextMode === 'animate') {
+        showToast(t.animateNewChatToast, { tone: 'neutral', durationMs: 2200 });
       } else if (nextMode === 'tasks') {
         showToast(t.tasksNewChatToast, { tone: 'neutral', durationMs: 2200 });
       }
@@ -1532,13 +1735,14 @@ export default function App() {
       activeChatId,
       activeMode,
       firebaseUser,
-      handleStopAny,
+      handleStopForegroundStreams,
       messages.length,
       openAuthForFeature,
       refreshDailyCount,
       setChatMode,
       showToast,
       startNewChat,
+      t.animateNewChatToast,
       t.classworkNewChatToast,
       t.homeworkNewChatToast,
       t.imageNewChatToast,
@@ -1569,6 +1773,10 @@ export default function App() {
       signal: AbortSignal,
       onToolStatus?: (label: string) => void,
     ): Promise<string> => {
+      // Persist every voice call turn inside the exact SAME active chat (never forces a new chat).
+      const chatId = await ensureChatForMessage(userText, activeMode === 'chat' ? 'chat' : activeMode);
+      await addMessage(chatId, 'user', userText);
+
       const lastAssistantMessage = [...history]
         .reverse()
         .find((m) => m.role === 'assistant')?.content;
@@ -1595,8 +1803,13 @@ export default function App() {
           : { ...intelligenceRef.current, enabled: false };
         const summary = buildMemoryMirrorSummary(currentState);
         onDelta(summary);
+        await addMessage(chatId, 'assistant', summary);
         return summary;
       }
+
+      const silentMode = detectSilentMode(userText, activeMode);
+      const effectiveMode: ChatMode =
+        silentMode === 'classwork' ? 'classwork' : 'chat';
 
       const ctx = turnIntel?.context;
       const res = await fetch('/api/chat', {
@@ -1606,7 +1819,7 @@ export default function App() {
           deviceId,
           lang,
           newsRegion,
-          mode: 'chat',
+          mode: effectiveMode,
           intelligenceMode: intelligenceModeRef.current,
           messages: history,
           intelligence: {
@@ -1647,7 +1860,12 @@ export default function App() {
           for (const line of block.split(/\r?\n/)) {
             if (!line.startsWith('data:')) continue;
             const raw = line.slice(5).trimStart();
-            if (raw === '[DONE]') return full;
+            if (raw === '[DONE]') {
+              if (full.trim()) {
+                await addMessage(chatId, 'assistant', full.trim());
+              }
+              return full;
+            }
             try {
               const parsed = JSON.parse(raw) as { delta?: string; toolStatus?: string; tool?: string };
               if (typeof parsed.toolStatus === 'string' && parsed.toolStatus) {
@@ -1666,9 +1884,12 @@ export default function App() {
         }
       }
 
+      if (full.trim()) {
+        await addMessage(chatId, 'assistant', full.trim());
+      }
       return full;
     },
-    [deviceId, firebaseUser, lang, memoryEnabled, newsRegion],
+    [activeMode, addMessage, deviceId, ensureChatForMessage, firebaseUser, lang, memoryEnabled, newsRegion],
   );
 
   useEffect(() => {
@@ -1687,16 +1908,27 @@ export default function App() {
     };
   }, [firebaseUser]);
 
-  const activeConnectorsCount = enabledConnectors.length + enabledSkills.length;
-  const isHomeworkMode = activeMode === 'homework';
-  const isClassworkMode = activeMode === 'classwork';
-  const isImageMode = activeMode === 'image';
-  const isTasksMode = activeMode === 'tasks';
-  const hasContextIsland = isHomeworkMode || isClassworkMode || isImageMode || isTasksMode;
+  const isWorkspaceScreen = activeScreen === 'workspace';
+  const isHomeworkMode = isWorkspaceScreen && activeMode === 'homework';
+  const isClassworkMode = isWorkspaceScreen && activeMode === 'classwork';
+  const isImageMode = isWorkspaceScreen && activeMode === 'image';
+  const isAnimateMode = isWorkspaceScreen && activeMode === 'animate';
+  const isTasksMode = isWorkspaceScreen && activeMode === 'tasks';
+  const activeAnimateResult = activeChatId ? (animateResultsByChat[activeChatId] ?? null) : null;
+  const hasContextIsland =
+    isHomeworkMode || isClassworkMode || isImageMode || isAnimateMode || isTasksMode;
   const isSearchingNow = Boolean(
     streamingOverride?.toolStatus &&
       /search|research|news|wiki|web|url/i.test(streamingOverride.toolStatus),
   );
+  const topBarScreenTitle =
+    activeScreen === 'history'
+      ? 'History'
+      : activeScreen === 'dashboard'
+        ? 'Dashboard'
+        : activeScreen === 'build'
+          ? 'Build Mode'
+          : null;
 
   useEffect(() => {
     const screen = settingsOpen
@@ -1723,14 +1955,12 @@ export default function App() {
 
       <TopBar
         t={t}
-        title={activeChat?.title ?? null}
+        screenTitle={topBarScreenTitle}
         mode={activeMode}
         sidebarOpen={desktopSidebarOpen}
         entered={!showSplash}
         onToggleMenu={handleToggleMenu}
         onNewChat={handleNewChat}
-        onSelectMode={handleSelectModeFromMenu}
-        onBuildModeComingSoon={handleBuildModeComingSoon}
       />
 
       {isHomeworkMode && (
@@ -1767,6 +1997,26 @@ export default function App() {
         />
       )}
 
+      {isAnimateMode && (
+        <AnimateContextIsland
+          classLevel={animatePrefs.classLevel}
+          duration={animatePrefs.duration}
+          quality={animatePrefs.quality}
+          sidebarOpen={desktopSidebarOpen}
+          t={t}
+          onChangeClassLevel={(level) =>
+            setAnimatePrefs((prev) => ({ ...prev, classLevel: level }))
+          }
+          onChangeDuration={(duration) =>
+            setAnimatePrefs((prev) => ({ ...prev, duration }))
+          }
+          onChangeQuality={(quality) =>
+            setAnimatePrefs((prev) => ({ ...prev, quality }))
+          }
+          onExitAnimate={handleToggleAnimate}
+        />
+      )}
+
       {isTasksMode && (
         <TasksContextIsland
           filter={tasksAgent.filter}
@@ -1780,42 +2030,30 @@ export default function App() {
       <Drawer
         mobileOpen={mobileDrawerOpen}
         desktopOpen={desktopSidebarOpen}
-        chats={filteredChats}
-        activeChatId={activeChatId}
         activeMode={activeMode}
-        searchQuery={searchQuery}
-        remainingMessages={remaining}
+        activeScreen={activeScreen}
         t={t}
-        canPromptInstall={canPromptInstall}
-        isIOSHintVisible={isIOSHintVisible}
-        isStandalone={isStandalone}
-        onPromptInstall={promptInstall}
-        onDismissIOSHint={dismissIOSHint}
-        onSearchChange={setSearchQuery}
-        onCloseMobile={() => setMobileDrawerOpen(false)}
-        onNewChat={handleNewChat}
-        onSelectMode={handleSelectModeFromMenu}
-        onBuildModeComingSoon={handleBuildModeComingSoon}
-        onSelectChat={handleSelectChat}
-        onRenameChat={renameChatById}
-        onDeleteChat={deleteChatById}
-        activeConnectorsCount={activeConnectorsCount}
         firebaseUser={firebaseUserSummary}
         authReady={authReady}
         authBusy={authBusy}
+        canPromptInstall={canPromptInstall}
+        isStandalone={isStandalone}
+        onPromptInstall={promptInstall}
+        onCloseMobile={() => setMobileDrawerOpen(false)}
+        onSelectMode={handleSelectModeFromMenu}
+        onSelectScreen={setActiveScreen}
         onOpenAuth={() =>
           setAuthModalInfo({
             title: 'Sign in to AUREX',
             subtitle: 'Sign in with Google or Email to keep your chats and memory private.',
           })
         }
-        onOpenConnectors={() => setConnectorsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main
         className={`relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden transition-[padding] duration-[250ms] ease-out ${
-          desktopSidebarOpen ? 'lg:pl-[332px]' : ''
+          desktopSidebarOpen ? 'lg:pl-[308px]' : ''
         }`}
       >
         {!isOnline && (
@@ -1832,7 +2070,48 @@ export default function App() {
           </div>
         )}
 
-        {displayedMessages.length === 0 ? (
+        {activeScreen === 'dashboard' ? (
+          <DashboardView
+            chats={chats}
+            animationsCreatedCount={Object.keys(animateResultsByChat).length}
+            currentQualityMode={intelligenceMode}
+          />
+        ) : activeScreen === 'history' ? (
+          <HistoryView
+            chats={chats}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            onSelectChat={handleSelectChat}
+            onDeleteChat={(id) => void deleteChatById(id)}
+          />
+        ) : activeScreen === 'build' ? (
+          <BuildModeView onBackToChat={() => setActiveScreen('workspace')} />
+        ) : activeAnimateResult ? (
+          <div
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3"
+            style={{
+              paddingTop: !isOnline
+                ? '12px'
+                : hasContextIsland
+                  ? 'calc(env(safe-area-inset-top) + 114px)'
+                  : 'calc(env(safe-area-inset-top) + 64px)',
+              paddingBottom: `${composerHeight + (liveStream ? 96 : 24)}px`,
+            }}
+          >
+            <div className="mx-auto w-full max-w-[640px] pb-3 pt-1">
+              <div className="mb-3 rounded-[16px] border border-[var(--glass-stroke)] bg-[var(--surface-card)] px-4 py-2.5 text-[14px] text-[var(--text)]">
+                {activeAnimateResult.prompt}
+              </div>
+              <AnimatePlayerCard
+                result={activeAnimateResult}
+                t={t}
+                onNotify={(msg, tone) =>
+                  showToast(msg, { tone: tone ?? 'neutral', durationMs: 3200 })
+                }
+              />
+            </div>
+          </div>
+        ) : displayedMessages.length === 0 ? (
           <div
             className="flex min-h-0 flex-1 flex-col overflow-y-auto"
             style={{
@@ -1895,7 +2174,7 @@ export default function App() {
             role="status"
             data-testid="tasks-loading-pill"
             className={`pointer-events-none fixed left-0 right-0 z-30 flex justify-center px-3 transition-[left] duration-[250ms] ease-out ${
-              desktopSidebarOpen ? 'lg:left-[332px]' : ''
+              desktopSidebarOpen ? 'lg:left-[308px]' : ''
             }`}
             style={{ bottom: `${composerHeight + 16}px` }}
           >
@@ -1956,42 +2235,44 @@ export default function App() {
         </Suspense>
       )}
 
-      <Composer
-        value={composerValue}
-        lang={lang}
-        mode={activeMode}
-        intelligenceMode={intelligenceMode}
-        isStreaming={isBusy}
-        isSearching={isSearchingNow}
-        voiceCallActive={voiceCallOpen}
-        voiceCallPhase={voiceCallPhase}
-        sidebarOpen={desktopSidebarOpen}
-        entered={!showSplash}
-        attachments={attachments}
-        liveMode={liveMode}
-        t={t}
-        onChange={setComposerValue}
-        onChangeIntelligenceMode={(nextMode) => {
-          intelligenceModeRef.current = nextMode;
-          setIntelligenceMode(nextMode);
-        }}
-        onSend={(overrideText) => void handleSend(overrideText)}
-        onStop={handleStopAny}
-        onAddAttachments={(items) => setAttachments((prev) => [...prev, ...items])}
-        onRemoveAttachment={(id) =>
-          setAttachments((prev) => prev.filter((item) => item.id !== id))
-        }
-        onOpenVoiceCall={handleOpenVoiceCall}
-        onCloseVoiceCall={() => {
-          setVoiceCallOpen(false);
-          setVoiceCallPhase('listening');
-        }}
-        onSwitchMode={handleSelectModeFromMenu}
-        onAttachmentError={(msg) => showToast(msg, { tone: 'error' })}
-        onVoiceError={(msg) => showToast(msg)}
-        onNotify={(msg, tone) => showToast(msg, { tone: tone ?? 'neutral', durationMs: 3200 })}
-        onHeightChange={setComposerHeight}
-      />
+      {isWorkspaceScreen && (
+        <Composer
+          value={composerValue}
+          lang={lang}
+          mode={activeMode}
+          intelligenceMode={intelligenceMode}
+          isStreaming={isBusy}
+          isSearching={isSearchingNow}
+          voiceCallActive={voiceCallOpen}
+          voiceCallPhase={voiceCallPhase}
+          sidebarOpen={desktopSidebarOpen}
+          entered={!showSplash}
+          attachments={attachments}
+          liveMode={liveMode}
+          t={t}
+          onChange={setComposerValue}
+          onChangeIntelligenceMode={(nextMode) => {
+            intelligenceModeRef.current = nextMode;
+            setIntelligenceMode(nextMode);
+          }}
+          onSend={(overrideText) => void handleSend(overrideText)}
+          onStop={handleStopAny}
+          onAddAttachments={(items) => setAttachments((prev) => [...prev, ...items])}
+          onRemoveAttachment={(id) =>
+            setAttachments((prev) => prev.filter((item) => item.id !== id))
+          }
+          onOpenVoiceCall={handleOpenVoiceCall}
+          onCloseVoiceCall={() => {
+            setVoiceCallOpen(false);
+            setVoiceCallPhase('listening');
+          }}
+          onSwitchMode={handleSelectModeFromMenu}
+          onAttachmentError={(msg) => showToast(msg, { tone: 'error' })}
+          onVoiceError={(msg) => showToast(msg)}
+          onNotify={(msg, tone) => showToast(msg, { tone: tone ?? 'neutral', durationMs: 3200 })}
+          onHeightChange={setComposerHeight}
+        />
+      )}
 
       {connectorsOpen && (
         <Suspense fallback={null}>
@@ -2034,6 +2315,9 @@ export default function App() {
             firebaseUser={firebaseUserSummary}
             authReady={authReady}
             authBusy={authBusy}
+            canPromptInstall={canPromptInstall}
+            isStandalone={isStandalone}
+            onPromptInstall={promptInstall}
             t={t}
             onClose={() => setSettingsOpen(false)}
             onChangeLang={setLang}
@@ -2092,7 +2376,7 @@ export default function App() {
           role="alert"
           data-testid="puter-credits-banner"
           className={`pointer-events-none fixed left-0 right-0 z-40 flex justify-center px-3 transition-[left] duration-[250ms] ease-out ${
-            desktopSidebarOpen ? 'lg:left-[332px]' : ''
+            desktopSidebarOpen ? 'lg:left-[308px]' : ''
           }`}
           style={{ bottom: `${composerHeight + 16}px` }}
         >
@@ -2123,6 +2407,20 @@ export default function App() {
         </div>
       )}
 
+      {activeAnimateJob?.active && (
+        <div
+          className={`pointer-events-auto fixed left-0 right-0 z-30 transition-[left] duration-[250ms] ease-out ${
+            desktopSidebarOpen ? 'lg:left-[308px]' : ''
+          }`}
+          style={{ bottom: `${composerHeight + 12}px` }}
+        >
+          <AnimateProgressCard
+            progress={activeAnimateJob}
+            onCancel={() => activeChatId && animateLoop.cancel(activeChatId)}
+          />
+        </div>
+      )}
+
       {/* Unified mandatory authentication modal (Google or Email/Password) */}
       {authModalInfo && (
         <AurexAuthModal
@@ -2140,6 +2438,11 @@ export default function App() {
       <VoiceCallModal
         open={voiceCallOpen}
         lang={lang}
+        initialMessages={messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          text: m.content,
+        }))}
         onClose={() => {
           setVoiceCallOpen(false);
           setVoiceCallPhase('listening');

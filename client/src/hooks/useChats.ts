@@ -40,6 +40,8 @@ export function useChats(cloudUid: string | null = null) {
   activeChatIdRef.current = activeChatId;
   const cloudUidRef = useRef<string | null>(cloudUid);
   cloudUidRef.current = cloudUid;
+  const chatsRef = useRef<ChatRecord[]>(chats);
+  chatsRef.current = chats;
   const cloudChatQueueRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const enqueueCloudChatOp = useCallback((chatId: string, op: () => Promise<void>) => {
@@ -219,8 +221,9 @@ export function useChats(cloudUid: string | null = null) {
       };
       await putMessage(msg);
       const uid = cloudUidRef.current;
+      const parentChat = chatsRef.current.find((c) => c.id === chatId);
       if (uid && content.trim().length > 0) {
-        void enqueueCloudChatOp(chatId, () => syncMessageToCloud(uid, msg));
+        void enqueueCloudChatOp(chatId, () => syncMessageToCloud(uid, msg, parentChat));
       }
 
       setMessages((prev) => (activeChatIdRef.current === chatId ? [...prev, msg] : prev));
@@ -245,8 +248,9 @@ export function useChats(cloudUid: string | null = null) {
     async (message: MessageRecord) => {
       await putMessage(message);
       const uid = cloudUidRef.current;
+      const parentChat = chatsRef.current.find((c) => c.id === message.chatId);
       if (uid && (message.content.trim().length > 0 || message.imageId)) {
-        void enqueueCloudChatOp(message.chatId, () => syncMessageToCloud(uid, message));
+        void enqueueCloudChatOp(message.chatId, () => syncMessageToCloud(uid, message, parentChat));
       }
       setMessages((prev) =>
         activeChatIdRef.current === message.chatId

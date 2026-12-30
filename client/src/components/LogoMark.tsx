@@ -8,12 +8,11 @@ interface LogoMarkProps {
 }
 
 /**
- * Current AUREX brand mark: minimal geometric "A X" monogram.
- * Designed to render crisply in both dark-white monochrome (Splash, Voice Call)
- * and adaptive theme foreground colors.
+ * Redesigned AUREX monogram: clean, balanced 64x64 architectural "AX" emblem.
+ * Sharp uniform geometry in both Light and Dark themes.
  */
 export const LogoMark: React.FC<LogoMarkProps> = ({
-  size = 56,
+  size = 44,
   className = '',
   color = 'currentColor',
   animated = false,
@@ -22,52 +21,51 @@ export const LogoMark: React.FC<LogoMarkProps> = ({
     <svg
       width={size}
       height={size}
-      viewBox="0 0 120 64"
+      viewBox="0 0 64 64"
       fill="none"
       className={className}
       aria-hidden="true"
     >
-      {/* Geometric A */}
-      <path
-        d="M12 54 L33 10 L54 54"
+      {/* Sleek outer aperture frame (subtle architectural balance) */}
+      <rect
+        x="4"
+        y="4"
+        width="56"
+        height="56"
+        rx="16"
         stroke={color}
-        strokeWidth="7.5"
-        strokeLinecap="square"
-        strokeLinejoin="miter"
+        strokeOpacity="0.16"
+        strokeWidth="2"
+      />
+      {/* Left sharp A monogram */}
+      <path
+        d="M14.5 45 L24 19 L33.5 45"
+        stroke={color}
+        strokeWidth="4.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
         className={animated ? 'splash-apex' : undefined}
       />
       <path
-        d="M21.5 39 L44.5 39"
+        d="M19 36.2 H29"
         stroke={color}
-        strokeWidth="6.5"
-        strokeLinecap="square"
+        strokeWidth="3.8"
+        strokeLinecap="round"
         className={animated ? 'splash-orbit' : undefined}
       />
-
-      {/* Minimal center separator hairline */}
-      <line
-        x1="60"
-        y1="14"
-        x2="60"
-        y2="50"
-        stroke={color}
-        strokeOpacity="0.22"
-        strokeWidth="2"
-      />
-
-      {/* Geometric X */}
+      {/* Right crisp X monogram with clean negative space */}
       <path
-        d="M70 10 L108 54"
+        d="M36 22 L49.5 45"
         stroke={color}
-        strokeWidth="7.5"
-        strokeLinecap="square"
+        strokeWidth="4.4"
+        strokeLinecap="round"
         className={animated ? 'splash-orbit' : undefined}
       />
       <path
-        d="M108 10 L70 54"
+        d="M49.5 22 L36 45"
         stroke={color}
-        strokeWidth="7.5"
-        strokeLinecap="square"
+        strokeWidth="4.4"
+        strokeLinecap="round"
         className={animated ? 'splash-apex' : undefined}
       />
     </svg>

@@ -1,5 +1,24 @@
-import { ArrowUp, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react';
+import { ArrowUp, Mic, MicOff, Smartphone, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  plainTextForSpeech,
+  setActiveSpeechVolume,
+  speak as speakGemini,
+  stopSpeaking as stopGeminiSpeaking,
+  stripStatusAnnouncements,
+} from '../lib/speech';
+import {
+  computeOrbDragOffset,
+  computeTranscriptOpacity,
+  resolveOrbRelease,
+} from '../lib/voiceCallDrag';
+import {
+  computeNormalizedLevel,
+  computeRms,
+  INITIAL_VAD_STATE,
+  stepVad,
+  type VadState,
+} from '../lib/voiceVad';
 
 interface VoiceCallMessage {
   id: string;
@@ -7,22 +26,16 @@ interface VoiceCallMessage {
   text: string;
 }
 
-interface BrowserSpeechRecognition {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-
 export type VoiceCallPhase = 'listening' | 'thinking' | 'searching' | 'speaking' | 'muted';
+export type AudioOutputMode = 'speaker' | 'earpiece';
+
+const SPEAKER_VOLUME = 1.0;
+const EARPIECE_VOLUME = 0.28;
 
 interface VoiceCallModalProps {
   open: boolean;
   lang: 'en' | 'hi' | 'ne';
+  initialMessages?: Array<{ id: string; role: 'user' | 'assistant'; text: string }>;
   onClose: () => void;
   onPhaseChange?: (phase: VoiceCallPhase) => void;
   onSendTurn: (
@@ -40,19 +53,43 @@ const LOCALE_MAP: Record<'en' | 'hi' | 'ne', string> = {
   ne: 'ne-NP',
 };
 
-function stripMarkdownForSpeech(input: string): string {
-  return input
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[#*_~>|]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+function pickRecorderMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return 'audio/webm';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) return mime;
+    } catch {
+      // ignore
+    }
+  }
+  return 'audio/webm';
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read audio'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   open,
   lang,
+  initialMessages = [],
   onClose,
   onPhaseChange,
   onSendTurn,
@@ -61,86 +98,160 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [draft, setDraft] = useState('');
   const [phase, setPhase] = useState<VoiceCallPhase>('listening');
   const [micMuted, setMicMuted] = useState(false);
-  const [voiceMuted, setVoiceMuted] = useState(false);
-  const [liveTranscript, setLiveTranscript] = useState('');
+  const [audioOutput, setAudioOutput] = useState<AudioOutputMode>('speaker');
   const [streamingReply, setStreamingReply] = useState('');
   const [errorNote, setErrorNote] = useState<string | null>(null);
+  const [voiceActivePulse, setVoiceActivePulse] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
 
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const [micPermission, setMicPermission] = useState<
+    'unknown' | 'prompt' | 'granted' | 'denied' | 'unsupported'
+  >('unknown');
+  const [micRequesting, setMicRequesting] = useState(false);
+
+  // Persistent dock state: dragging orb downward docks it compactly above the input bar!
+  const [docked, setDocked] = useState(false);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDraggingOrb, setIsDraggingOrb] = useState(false);
+
+  const dragStartYRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  // Persistent silent mic + VAD refs (ZERO Android SpeechRecognition beep!)
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const vadRafRef = useRef<number | null>(null);
+  const vadStateRef = useRef<VadState>(INITIAL_VAD_STATE);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const discardRecordingRef = useRef(false);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
   const activeRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const micMutedRef = useRef(false);
   const messagesRef = useRef<VoiceCallMessage[]>([]);
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const phaseRef = useRef<VoiceCallPhase>('listening');
+  const initialMessagesRef = useRef(initialMessages);
+  const audioOutputRef = useRef<AudioOutputMode>('speaker');
+  const langRef = useRef(lang);
+  const lastMicLevelUpdateRef = useRef(0);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   messagesRef.current = messages;
-  phaseRef.current = phase;
+  initialMessagesRef.current = initialMessages;
+  audioOutputRef.current = audioOutput;
+  micMutedRef.current = micMuted;
+  langRef.current = lang;
 
   useEffect(() => {
     onPhaseChange?.(phase);
   }, [onPhaseChange, phase]);
 
+  useEffect(() => {
+    if (docked) {
+      transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [docked, messages.length, streamingReply]);
+
   const stopSpeech = useCallback(() => {
-    try {
-      window.speechSynthesis?.cancel();
-    } catch {
-      // ignore
-    }
+    isSpeakingRef.current = false;
+    stopGeminiSpeaking();
   }, []);
 
-  const stopRecognition = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore
+  const stopActiveRecorder = useCallback((discard: boolean) => {
+    discardRecordingRef.current = discard;
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
     }
-    recognitionRef.current = null;
+    recorderRef.current = null;
+    vadStateRef.current = INITIAL_VAD_STATE;
+    setVoiceActivePulse(false);
   }, []);
 
-  const startRecognitionRef = useRef<() => void>(() => undefined);
+  const teardownMicPipeline = useCallback(() => {
+    if (vadRafRef.current !== null) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
+    stopActiveRecorder(true);
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((track) => track.stop());
+      micStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+    analyserRef.current = null;
+  }, [stopActiveRecorder]);
 
   const speakText = useCallback(
     (text: string) => {
-      if (!activeRef.current || voiceMuted) {
-        if (activeRef.current) {
-          setPhase(micMuted ? 'muted' : 'listening');
-          if (!micMuted) startRecognitionRef.current();
-        }
+      if (!activeRef.current) return;
+
+      const spoken = plainTextForSpeech(text);
+      if (!spoken) {
+        isSpeakingRef.current = false;
+        setPhase(micMutedRef.current ? 'muted' : 'listening');
         return;
       }
 
-      const spoken = stripMarkdownForSpeech(text).slice(0, 600);
-      if (!spoken || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        setPhase(micMuted ? 'muted' : 'listening');
-        if (!micMuted) startRecognitionRef.current();
-        return;
-      }
-
-      stopRecognition();
-      stopSpeech();
+      stopActiveRecorder(true);
+      stopGeminiSpeaking();
+      isSpeakingRef.current = true;
       setPhase('speaking');
 
-      try {
-        const utter = new SpeechSynthesisUtterance(spoken);
-        utter.lang = LOCALE_MAP[lang] ?? 'en-US';
-        utter.rate = 1.02;
-        utter.onend = () => {
+      const targetVolume =
+        audioOutputRef.current === 'earpiece' ? EARPIECE_VOLUME : SPEAKER_VOLUME;
+
+      const started = speakGemini(spoken, LOCALE_MAP[langRef.current] ?? 'en-US', {
+        rate: 1.0,
+        volume: targetVolume,
+        onStart: () => {
+          if (activeRef.current) {
+            isSpeakingRef.current = true;
+            setPhase('speaking');
+          }
+        },
+        onEnd: () => {
+          isSpeakingRef.current = false;
           if (!activeRef.current) return;
-          setPhase(micMuted ? 'muted' : 'listening');
-          if (!micMuted) startRecognitionRef.current();
-        };
-        utter.onerror = () => {
+          setPhase(micMutedRef.current ? 'muted' : 'listening');
+        },
+        onError: (reason) => {
+          isSpeakingRef.current = false;
           if (!activeRef.current) return;
-          setPhase(micMuted ? 'muted' : 'listening');
-          if (!micMuted) startRecognitionRef.current();
-        };
-        window.speechSynthesis.speak(utter);
-      } catch {
-        setPhase(micMuted ? 'muted' : 'listening');
-        if (!micMuted) startRecognitionRef.current();
+          // Auto-dock so the user always sees the AI reply even when Gemini TTS daily quota is exhausted.
+          setDocked(true);
+          if (reason) {
+            const isQuota = /quota|rate limit|429|10 requests/i.test(reason);
+            setErrorNote(
+              isQuota
+                ? 'Gemini voice quota reached for today — reply shown above.'
+                : reason,
+            );
+          }
+          setPhase(micMutedRef.current ? 'muted' : 'listening');
+        },
+      });
+
+      if (!started && activeRef.current) {
+        isSpeakingRef.current = false;
+        setDocked(true);
+        setPhase(micMutedRef.current ? 'muted' : 'listening');
       }
     },
-    [lang, micMuted, stopRecognition, stopSpeech, voiceMuted],
+    [stopActiveRecorder],
   );
 
   const submitTurn = useCallback(
@@ -149,14 +260,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       if (!cleaned || !activeRef.current) return;
 
       stopSpeech();
-      stopRecognition();
+      stopActiveRecorder(true);
+      isSubmittingRef.current = true;
       setErrorNote(null);
-      setLiveTranscript('');
       setDraft('');
       setStreamingReply('');
 
       const userMsg: VoiceCallMessage = {
-        id: `u-${Date.now()}`,
+        id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'user',
         text: cleaned,
       };
@@ -173,7 +284,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           cleaned,
           nextHistory.map((m) => ({ role: m.role, content: m.text })),
           (acc) => {
-            if (activeRef.current) {
+            if (activeRef.current && !controller.signal.aborted) {
               setStreamingReply(acc);
               setPhase('speaking');
             }
@@ -191,354 +302,698 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
         if (!activeRef.current || controller.signal.aborted) return;
 
-        const finalText = reply.trim() || "I'm right here with you. Tell me a little more.";
+        const cleanedReply = stripStatusAnnouncements(reply.trim());
+        const finalText = cleanedReply || "I'm right here with you. Tell me how I can help.";
         setStreamingReply('');
         setMessages((prev) => [
           ...prev,
-          { id: `a-${Date.now()}`, role: 'assistant', text: finalText },
+          {
+            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: finalText,
+          },
         ]);
+        isSubmittingRef.current = false;
         speakText(finalText);
       } catch (err) {
         if (!activeRef.current || controller.signal.aborted) return;
+        isSubmittingRef.current = false;
         const msg = err instanceof Error ? err.message : 'Connection hiccup—please try again.';
         setStreamingReply('');
         setErrorNote(msg);
-        setPhase(micMuted ? 'muted' : 'listening');
-        if (!micMuted) startRecognitionRef.current();
+        setPhase(micMutedRef.current ? 'muted' : 'listening');
       }
     },
-    [micMuted, onSendTurn, speakText, stopRecognition, stopSpeech],
+    [onSendTurn, speakText, stopActiveRecorder, stopSpeech],
   );
 
-  const startRecognition = useCallback(() => {
-    if (!activeRef.current || micMuted) return;
-    const win = window as unknown as {
-      SpeechRecognition?: new () => BrowserSpeechRecognition;
-      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-    };
-    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!Ctor) {
-      setErrorNote('Voice input is unavailable in this browser—you can type below anytime.');
+  const transcribeAndSubmit = useCallback(
+    async (audioBlob: Blob, mimeType: string) => {
+      if (!activeRef.current || audioBlob.size < 350) return;
+
+      isSubmittingRef.current = true;
+      setPhase('thinking');
+
+      transcribeAbortRef.current?.abort();
+      const controller = new AbortController();
+      transcribeAbortRef.current = controller;
+
+      try {
+        const audioBase64 = await blobToBase64(audioBlob);
+        if (!activeRef.current || controller.signal.aborted) return;
+
+        const res = await fetch('/api/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64,
+            mimeType,
+            lang: LOCALE_MAP[langRef.current] ?? 'en-US',
+          }),
+          signal: controller.signal,
+        });
+
+        const payload = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+        if (!activeRef.current || controller.signal.aborted) return;
+
+        if (!res.ok) {
+          isSubmittingRef.current = false;
+          setErrorNote(payload.error || 'Could not hear that clearly. Try again or type below.');
+          setPhase(micMutedRef.current ? 'muted' : 'listening');
+          return;
+        }
+
+        const transcript = (payload.text ?? '').trim();
+        if (!transcript) {
+          // Pure silence/noise — silently resume listening with ZERO beep!
+          isSubmittingRef.current = false;
+          setPhase(micMutedRef.current ? 'muted' : 'listening');
+          return;
+        }
+
+        isSubmittingRef.current = false;
+        await submitTurn(transcript);
+      } catch (err) {
+        if (!activeRef.current || controller.signal.aborted) return;
+        isSubmittingRef.current = false;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg) {
+          setErrorNote('Could not hear that clearly — please speak again or type below.');
+        }
+        setPhase(micMutedRef.current ? 'muted' : 'listening');
+      }
+    },
+    [submitTurn],
+  );
+
+  const startUtteranceRecording = useCallback(() => {
+    const stream = micStreamRef.current;
+    if (!stream || recorderRef.current || typeof MediaRecorder === 'undefined') return;
+
+    const preferredMime = pickRecorderMimeType();
+    let rec: MediaRecorder;
+    let activeMime = preferredMime;
+    try {
+      rec = new MediaRecorder(stream, { mimeType: preferredMime });
+    } catch {
+      try {
+        rec = new MediaRecorder(stream);
+        activeMime = rec.mimeType || 'audio/webm';
+      } catch {
+        recorderRef.current = null;
+        return;
+      }
+    }
+
+    try {
+      recordedChunksRef.current = [];
+      discardRecordingRef.current = false;
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      rec.onstop = () => {
+        const chunks = recordedChunksRef.current;
+        recordedChunksRef.current = [];
+        if (recorderRef.current === rec) {
+          recorderRef.current = null;
+        }
+        setVoiceActivePulse(false);
+        if (discardRecordingRef.current || !activeRef.current || chunks.length === 0) {
+          return;
+        }
+        const resolvedMime = rec.mimeType || activeMime || 'audio/webm';
+        const blob = new Blob(chunks, { type: resolvedMime });
+        void transcribeAndSubmit(blob, resolvedMime);
+      };
+
+      recorderRef.current = rec;
+      rec.start();
+      setVoiceActivePulse(true);
+    } catch {
+      recorderRef.current = null;
+    }
+  }, [transcribeAndSubmit]);
+
+  const startSilentMicPipeline = useCallback(async () => {
+    if (!activeRef.current) return;
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setMicPermission('unsupported');
+      setMicMuted(true);
       setPhase('muted');
       return;
     }
 
-    stopRecognition();
+    setMicRequesting(true);
     try {
-      const rec = new Ctor();
-      rec.lang = LOCALE_MAP[lang] ?? 'en-US';
-      rec.interimResults = true;
-      rec.continuous = false;
-      let latest = '';
-      let sawFinal = false;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (!activeRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
 
-      rec.onresult = (event) => {
-        let joined = '';
-        for (let i = 0; i < event.results.length; i++) {
-          joined += event.results[i][0]?.transcript ?? '';
-          if (event.results[i]?.isFinal) sawFinal = true;
-        }
-        latest = joined.trim();
-        setLiveTranscript(latest);
-      };
-
-      rec.onerror = (ev) => {
-        if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
-          setErrorNote('Microphone blocked. Allow mic permission or type below.');
-          setMicMuted(true);
-          setPhase('muted');
-        }
-      };
-
-      rec.onend = () => {
-        if (!activeRef.current) return;
-        if (sawFinal && latest) {
-          void submitTurn(latest);
-        } else if (
-          !micMuted &&
-          phaseRef.current !== 'thinking' &&
-          phaseRef.current !== 'searching' &&
-          phaseRef.current !== 'speaking'
-        ) {
-          setLiveTranscript('');
-        }
-      };
-
-      recognitionRef.current = rec;
+      micStreamRef.current = stream;
+      setMicPermission('granted');
+      setMicMuted(false);
       setPhase('listening');
-      rec.start();
-    } catch {
-      setPhase('muted');
-    }
-  }, [lang, micMuted, stopRecognition, submitTurn]);
+      setErrorNote(null);
 
-  startRecognitionRef.current = startRecognition;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => undefined);
+      }
+
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.25;
+      source.connect(analyser);
+      analyserRef.current = analyser;
+
+      const buffer = new Float32Array(analyser.fftSize);
+      vadStateRef.current = INITIAL_VAD_STATE;
+
+      const loop = () => {
+        if (!activeRef.current) return;
+
+        const paused =
+          micMutedRef.current || isSubmittingRef.current || isSpeakingRef.current;
+
+        if (paused) {
+          if (recorderRef.current) {
+            stopActiveRecorder(true);
+          } else {
+            vadStateRef.current = {
+              ...INITIAL_VAD_STATE,
+              noiseFloorRms: vadStateRef.current.noiseFloorRms,
+            };
+          }
+          const now = performance.now();
+          if (now - lastMicLevelUpdateRef.current > 90) {
+            lastMicLevelUpdateRef.current = now;
+            setMicLevel(0);
+          }
+        } else if (analyserRef.current) {
+          if (audioCtxRef.current?.state === 'suspended') {
+            void audioCtxRef.current.resume().catch(() => undefined);
+          }
+          analyserRef.current.getFloatTimeDomainData(buffer);
+          const rms = computeRms(buffer);
+          const now = performance.now();
+          if (now - lastMicLevelUpdateRef.current > 65) {
+            lastMicLevelUpdateRef.current = now;
+            setMicLevel(computeNormalizedLevel(rms));
+          }
+          const next = stepVad(vadStateRef.current, rms, now);
+          vadStateRef.current = next.state;
+
+          if (next.event === 'speech_start') {
+            startUtteranceRecording();
+          } else if (next.event === 'speech_end') {
+            stopActiveRecorder(false);
+          } else if (next.event === 'discard_short') {
+            stopActiveRecorder(true);
+          }
+        }
+
+        vadRafRef.current = requestAnimationFrame(loop);
+      };
+
+      vadRafRef.current = requestAnimationFrame(loop);
+    } catch {
+      if (!activeRef.current) return;
+      setMicPermission('denied');
+      setMicMuted(true);
+      setPhase('muted');
+    } finally {
+      setMicRequesting(false);
+    }
+  }, [startUtteranceRecording, stopActiveRecorder]);
 
   useEffect(() => {
     if (!open) {
       activeRef.current = false;
+      isSubmittingRef.current = false;
+      isSpeakingRef.current = false;
       abortRef.current?.abort();
-      stopRecognition();
+      teardownMicPipeline();
       stopSpeech();
+      setDocked(false);
+      setDragOffsetY(0);
+      setIsDraggingOrb(false);
+      dragStartYRef.current = null;
+      activePointerIdRef.current = null;
       return undefined;
     }
 
     activeRef.current = true;
-    setMessages([
-      {
-        id: 'welcome',
-        role: 'assistant',
-        text: "I'm listening. Speak naturally or type below anytime.",
-      },
-    ]);
+    isSubmittingRef.current = false;
+    isSpeakingRef.current = false;
+    setMessages(initialMessagesRef.current.slice(-20));
     setDraft('');
-    setLiveTranscript('');
     setStreamingReply('');
     setErrorNote(null);
+    setMicPermission('unknown');
     setMicMuted(false);
+    setAudioOutput('speaker');
+    setDocked(false);
+    setDragOffsetY(0);
+    setIsDraggingOrb(false);
     setPhase('listening');
 
     const startTimer = window.setTimeout(() => {
-      if (activeRef.current) startRecognitionRef.current();
-    }, 250);
+      void startSilentMicPipeline();
+    }, 150);
 
     return () => {
       window.clearTimeout(startTimer);
       activeRef.current = false;
+      isSubmittingRef.current = false;
+      isSpeakingRef.current = false;
       abortRef.current?.abort();
-      stopRecognition();
+      teardownMicPipeline();
       stopSpeech();
     };
-  }, [open, stopRecognition, stopSpeech]);
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, streamingReply, liveTranscript]);
+  }, [open, startSilentMicPipeline, stopSpeech, teardownMicPipeline]);
 
   if (!open) return null;
 
-  const isListening = phase === 'listening' && !micMuted;
   const isSpeaking = phase === 'speaking';
   const isThinking = phase === 'thinking';
   const isSearching = phase === 'searching';
+  const isActiveVoice = phase === 'listening' && !micMuted;
+  const isEnergetic = isSpeaking || isSearching || isThinking || voiceActivePulse;
 
-  const statusLabel = isSearching
-    ? 'Searching'
-    : isThinking
-      ? 'Thinking'
-      : isSpeaking
-        ? 'Speaking'
-        : isListening
-          ? 'Listening'
-          : 'Muted';
+  const handleToggleAudioOutput = () => {
+    const next: AudioOutputMode = audioOutput === 'speaker' ? 'earpiece' : 'speaker';
+    setAudioOutput(next);
+    setActiveSpeechVolume(next === 'earpiece' ? EARPIECE_VOLUME : SPEAKER_VOLUME);
+  };
 
   const handleToggleMic = () => {
+    if (micPermission === 'denied' || (!micStreamRef.current && micPermission !== 'unsupported')) {
+      void startSilentMicPipeline();
+      return;
+    }
     if (micMuted) {
       setMicMuted(false);
+      micMutedRef.current = false;
       setErrorNote(null);
-      window.setTimeout(() => startRecognitionRef.current(), 60);
+      setPhase('listening');
+      if (audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
     } else {
       setMicMuted(true);
-      stopRecognition();
+      micMutedRef.current = true;
+      stopActiveRecorder(true);
       setPhase('muted');
     }
   };
 
+  const handleOrbPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    activePointerIdRef.current = e.pointerId;
+    dragStartYRef.current = e.clientY;
+    setIsDraggingOrb(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+  };
+
+  const handleOrbPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    const rawDeltaY = e.clientY - dragStartYRef.current;
+    setDragOffsetY(computeOrbDragOffset(rawDeltaY, docked));
+  };
+
+  const handleOrbPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    const rawDeltaY = e.clientY - dragStartYRef.current;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    activePointerIdRef.current = null;
+    dragStartYRef.current = null;
+    setIsDraggingOrb(false);
+
+    const result = resolveOrbRelease(rawDeltaY, docked);
+    setDragOffsetY(result.offsetY);
+    if (result.shouldToggleDock) {
+      setDocked(result.nextDocked);
+    }
+  };
+
+  const transcriptOpacity = computeTranscriptOpacity(dragOffsetY, docked);
+  const orbSizeClass = docked ? 'h-[78px] w-[78px]' : 'h-[212px] w-[212px]';
+  const orbWrapSizeClass = docked ? 'h-[92px] w-[92px]' : 'h-[240px] w-[240px]';
+  const visibleTurns = messages.slice(-16);
+
   return (
     <div
-      className="fixed inset-0 z-[80] flex flex-col bg-black text-white"
+      onPointerDown={() => {
+        if (audioCtxRef.current?.state === 'suspended') {
+          void audioCtxRef.current.resume().catch(() => undefined);
+        }
+      }}
+      className="fixed inset-0 z-[80] flex flex-col bg-black text-white select-none"
       role="dialog"
       aria-modal="true"
       aria-label="Voice Call"
       data-testid="voice-call-modal"
+      data-docked={docked ? 'true' : 'false'}
+      data-mic-mode="silent-vad"
     >
-      {/* Top bar — ultra-minimal monochrome, no brand logo */}
+      {/* Top-right corner: small Speaker / Earpiece toggle */}
       <div
-        className="flex shrink-0 items-center justify-between px-5 pb-2"
+        className="pointer-events-none fixed left-0 right-0 top-0 z-20 flex items-center justify-end px-4"
         style={{ paddingTop: 'calc(env(safe-area-inset-top) + 14px)' }}
       >
-        <div className="flex items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className={`h-2 w-2 rounded-full transition-opacity ${
-              phase === 'muted' ? 'bg-white/30' : 'bg-white'
-            } ${isListening || isSearching || isThinking ? 'animate-pulse' : ''}`}
-          />
-          <span
-            data-testid="voice-call-status"
-            className="text-[14px] font-medium tracking-[0.04em] text-white/90"
-          >
-            {statusLabel}
-          </span>
-        </div>
-
         <button
           type="button"
-          onClick={() => {
-            if (!voiceMuted) stopSpeech();
-            setVoiceMuted((m) => !m);
-          }}
-          aria-label={voiceMuted ? 'Unmute voice output' : 'Mute voice output'}
-          className="flex h-[44px] w-[44px] items-center justify-center rounded-full border border-white/20 bg-white/5 text-white transition-colors hover:bg-white/15"
+          onClick={handleToggleAudioOutput}
+          aria-label={audioOutput === 'speaker' ? 'Switch to earpiece' : 'Switch to speaker'}
+          title={audioOutput === 'speaker' ? 'Speaker' : 'Earpiece'}
+          data-testid="voice-call-speaker-btn"
+          data-audio-output={audioOutput}
+          className={`pointer-events-auto flex h-[38px] w-[38px] items-center justify-center rounded-full border transition-colors ${
+            audioOutput === 'speaker'
+              ? 'border-white/20 bg-white/[0.10] text-white hover:bg-white/[0.16]'
+              : 'border-white/12 bg-white/[0.04] text-white/65 hover:bg-white/[0.10]'
+          }`}
         >
-          {voiceMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+          {audioOutput === 'speaker' ? (
+            <Volume2 className="h-[17px] w-[17px]" />
+          ) : (
+            <Smartphone className="h-[17px] w-[17px]" />
+          )}
         </button>
       </div>
 
-      {/* Center pure black & white minimal ring / breathing sphere (ZERO logos or text) */}
-      <div className="flex shrink-0 flex-col items-center justify-center py-8">
+      {/* Main stage: Expanded glowing orb OR Docked chat view with compact orb */}
+      <div
+        className={`relative flex min-h-0 flex-1 flex-col transition-all duration-300 ${
+          docked ? 'justify-end px-4 pb-2' : 'items-center justify-center px-6'
+        }`}
+        style={{ paddingTop: 'calc(env(safe-area-inset-top) + 56px)' }}
+      >
         <div
-          data-testid="voice-call-orb"
-          className="relative flex h-[200px] w-[200px] items-center justify-center"
+          data-testid="voice-call-transcript"
+          data-visible={transcriptOpacity > 0.05 ? 'true' : 'false'}
+          aria-hidden={transcriptOpacity <= 0.05}
+          className={
+            docked
+              ? 'mx-auto mb-3 flex min-h-0 w-full max-w-[600px] flex-1 flex-col justify-end overflow-y-auto px-2 pb-1'
+              : 'pointer-events-none absolute bottom-[calc(50%+126px)] left-1/2 w-[min(86vw,360px)] -translate-x-1/2 text-center'
+          }
+          style={{
+            opacity: transcriptOpacity,
+            transition: isDraggingOrb
+              ? 'opacity 80ms linear'
+              : 'opacity 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
         >
-          {/* Outer breathing monochrome rings */}
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 rounded-full border border-white/20 ${
-              isListening || isSpeaking || isSearching || isThinking ? 'voice-ring-pulse' : 'opacity-30'
-            }`}
-          />
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-4 rounded-full border border-white/30 ${
-              isSpeaking || isSearching ? 'voice-ring-pulse-delay' : isListening || isThinking ? 'voice-ring-pulse-slow' : 'opacity-25'
-            }`}
-          />
+          {docked ? (
+            <div className="flex flex-col gap-3 select-text">
+              {visibleTurns.length === 0 && !streamingReply ? (
+                <div className="py-6 text-center text-[14px] text-white/40">
+                  Say hello or type a message below
+                </div>
+              ) : (
+                <>
+                  {visibleTurns.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`flex w-full ${
+                        msg.role === 'user' ? 'justify-end' : 'justify-start'
+                      }`}
+                    >
+                      <div
+                        className={`max-w-[85%] rounded-[18px] px-3.5 py-2.5 text-[14.5px] leading-relaxed ${
+                          msg.role === 'user'
+                            ? 'bg-white/[0.14] text-white'
+                            : 'bg-transparent px-1 text-white/90'
+                        }`}
+                      >
+                        {stripStatusAnnouncements(msg.text)}
+                      </div>
+                    </div>
+                  ))}
+                  {streamingReply && (
+                    <div className="flex w-full justify-start">
+                      <div
+                        data-testid="voice-call-live-reply"
+                        className="max-w-[88%] px-1 py-1 text-[14.5px] leading-relaxed text-white"
+                      >
+                        {stripStatusAnnouncements(streamingReply)}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              <div ref={transcriptEndRef} />
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-1.5">
+              {(streamingReply || [...visibleTurns].reverse().find((m) => m.role === 'assistant')?.text) && (
+                <p
+                  data-testid="voice-call-live-reply"
+                  className="line-clamp-3 text-[13.5px] leading-relaxed text-white/88"
+                >
+                  {stripStatusAnnouncements(
+                    streamingReply ||
+                      [...visibleTurns].reverse().find((m) => m.role === 'assistant')?.text ||
+                      '',
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
 
-          {/* Central pure monochrome glowing core — no letters, no logo */}
+        {/* Draggable soft glowing cloudy orb */}
+        <div
+          className={`flex shrink-0 items-center justify-center ${
+            docked ? 'self-center pb-1' : ''
+          }`}
+          style={{
+            transform: docked ? 'translateY(0)' : 'translateY(18px)',
+            transition: 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
           <div
-            className={`relative h-[108px] w-[108px] rounded-full bg-white ${
-              isSpeaking
-                ? 'voice-orb-speak shadow-[0_0_90px_rgba(255,255,255,0.48)]'
-                : isSearching
-                  ? 'voice-orb-search shadow-[0_0_72px_rgba(255,255,255,0.34)]'
-                  : isThinking
-                    ? 'voice-orb-think shadow-[0_0_64px_rgba(255,255,255,0.28)]'
-                    : isListening
-                      ? 'voice-orb-listen shadow-[0_0_54px_rgba(255,255,255,0.22)]'
-                      : 'opacity-40 shadow-[0_0_24px_rgba(255,255,255,0.08)]'
-            }`}
+            data-testid="voice-call-orb"
+            data-phase={phase}
+            data-docked={docked ? 'true' : 'false'}
+            data-drag-y={dragOffsetY}
+            role="button"
+            tabIndex={0}
+            aria-label={docked ? 'Expand voice orb' : 'Drag down to show chat'}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setDocked((prev) => !prev);
+              }
+            }}
+            onPointerDown={handleOrbPointerDown}
+            onPointerMove={handleOrbPointerMove}
+            onPointerUp={handleOrbPointerEnd}
+            onPointerCancel={handleOrbPointerEnd}
+            className={`relative flex ${orbWrapSizeClass} cursor-grab touch-none items-center justify-center active:cursor-grabbing`}
+            style={{
+              transform: `translate3d(0, ${dragOffsetY}px, 0)`,
+              transition: isDraggingOrb
+                ? 'none'
+                : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
           >
-            <div
+            <span
               aria-hidden="true"
-              className="h-full w-full rounded-full bg-[radial-gradient(circle_at_35%_32%,rgba(255,255,255,1)_0%,rgba(220,220,220,0.92)_58%,rgba(120,120,120,0.75)_100%)]"
+              className={`pointer-events-none absolute ${
+                docked ? '-inset-3' : '-inset-8'
+              } rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.20)_0%,rgba(255,255,255,0.06)_44%,rgba(0,0,0,0)_74%)] transition-all duration-500 ${
+                phase === 'muted'
+                  ? 'opacity-25'
+                  : voiceActivePulse || isSpeaking
+                    ? 'opacity-100 scale-105'
+                    : 'opacity-75'
+              }`}
             />
+
+            <div
+              className={`relative ${orbSizeClass} overflow-hidden rounded-full bg-[#1a1a1c] shadow-[0_0_60px_rgba(255,255,255,0.16),inset_0_0_28px_rgba(255,255,255,0.24)] transition-[width,height,opacity,transform] duration-150 ease-out ${
+                isSpeaking
+                  ? 'voice-orb-speak'
+                  : isSearching
+                    ? 'voice-orb-search'
+                    : isThinking
+                      ? 'voice-orb-think'
+                      : isActiveVoice
+                        ? voiceActivePulse
+                          ? ''
+                          : 'voice-orb-listen'
+                        : 'opacity-45'
+              }`}
+              style={
+                isActiveVoice && micLevel > 0.02
+                  ? {
+                      transform: `scale(${(1 + micLevel * 0.14).toFixed(3)})`,
+                      boxShadow: `0 0 ${Math.round(58 + micLevel * 56)}px rgba(255,255,255,${(0.18 + micLevel * 0.28).toFixed(2)}), inset 0 0 ${Math.round(28 + micLevel * 18)}px rgba(255,255,255,${(0.24 + micLevel * 0.22).toFixed(2)})`,
+                    }
+                  : undefined
+              }
+            >
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-[radial-gradient(circle_at_38%_30%,rgba(255,255,255,0.92)_0%,rgba(216,216,220,0.68)_36%,rgba(118,118,124,0.44)_68%,rgba(22,22,26,0.96)_100%)]"
+              />
+              <div
+                aria-hidden="true"
+                className={`voice-cloud-a pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(circle_at_35%_40%,rgba(255,255,255,0.82)_0%,rgba(230,230,234,0.34)_34%,rgba(255,255,255,0)_64%)] blur-[14px] mix-blend-screen ${
+                  isEnergetic ? 'voice-cloud-fast' : ''
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className={`voice-cloud-b pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(circle_at_68%_58%,rgba(170,170,176,0.58)_0%,rgba(40,40,44,0.38)_36%,rgba(0,0,0,0)_66%)] blur-[18px] ${
+                  isEnergetic ? 'voice-cloud-fast' : ''
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className={`voice-cloud-c pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(circle_at_52%_24%,rgba(255,255,255,0.72)_0%,rgba(200,200,205,0.22)_36%,rgba(255,255,255,0)_64%)] blur-[14px] mix-blend-overlay ${
+                  isEnergetic ? 'voice-cloud-fast' : ''
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full border border-white/25"
+              />
+            </div>
           </div>
         </div>
-
-        {/* Minimal monochrome waveform */}
-        <div className="mt-5 flex h-[34px] items-center justify-center gap-1.5" aria-hidden="true">
-          {isSpeaking || isListening || isThinking || isSearching ? (
-            <>
-              <span className={`voice-wave-bw voice-wave-bw-1 ${isThinking || isSearching ? 'opacity-70' : ''}`} />
-              <span className={`voice-wave-bw voice-wave-bw-2 ${isThinking || isSearching ? 'opacity-80' : ''}`} />
-              <span className={`voice-wave-bw voice-wave-bw-3 ${isThinking || isSearching ? 'opacity-90' : ''}`} />
-              <span className={`voice-wave-bw voice-wave-bw-4 ${isThinking || isSearching ? 'opacity-80' : ''}`} />
-              <span className={`voice-wave-bw voice-wave-bw-5 ${isThinking || isSearching ? 'opacity-70' : ''}`} />
-            </>
-          ) : (
-            <span className="h-[2px] w-14 rounded-full bg-white/30" />
-          )}
-        </div>
       </div>
 
-      {/* Live conversation transcript — simultaneous speak & type */}
-      <div className="mx-auto min-h-0 w-full max-w-[640px] flex-1 overflow-y-auto px-4 pb-3">
-        <div className="flex flex-col gap-2.5">
-          {messages.map((msg) => (
+      {/* Minimal unobtrusive permission / error pill only when actually needed */}
+      {(micPermission === 'denied' || errorNote) && (
+        <div className="mx-auto mb-2 flex w-full max-w-[440px] flex-col items-center gap-1.5 px-4">
+          {micPermission === 'denied' && (
             <div
-              key={msg.id}
-              className={`max-w-[85%] rounded-[18px] px-3.5 py-2 text-[14px] leading-relaxed ${
-                msg.role === 'user'
-                  ? 'self-end bg-white text-black'
-                  : 'self-start border border-white/15 bg-white/10 text-white'
-              }`}
+              data-testid="voice-call-mic-blocked-card"
+              className="flex items-center gap-3 rounded-full border border-white/15 bg-white/[0.06] py-1.5 pl-4 pr-1.5"
             >
-              {msg.text}
-            </div>
-          ))}
-
-          {liveTranscript && (
-            <div className="max-w-[85%] self-end rounded-[18px] border border-white/25 bg-white/15 px-3.5 py-2 text-[14px] italic text-white/90">
-              {liveTranscript}
-            </div>
-          )}
-
-          {streamingReply && (
-            <div className="max-w-[85%] self-start rounded-[18px] border border-white/15 bg-white/10 px-3.5 py-2 text-[14px] leading-relaxed text-white">
-              {streamingReply}
+              <span className="text-[12.5px] text-white/80">Microphone blocked</span>
+              <button
+                type="button"
+                onClick={() => void startSilentMicPipeline()}
+                disabled={micRequesting}
+                data-testid="voice-call-allow-mic-btn"
+                className="flex min-h-[30px] items-center justify-center rounded-full bg-white px-3.5 text-[12px] font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-60"
+              >
+                {micRequesting ? 'Allowing…' : 'Allow'}
+              </button>
             </div>
           )}
-
           {errorNote && (
-            <div className="self-center rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-center text-[12px] text-white/80">
-              {errorNote}
-            </div>
+            <p className="max-w-[340px] text-center text-[12px] text-white/55">{errorNote}</p>
           )}
-          <div ref={endRef} />
         </div>
-      </div>
+      )}
 
-      {/* Bottom simultaneous type/chat bar + Mic + End Call */}
+      {/* Bottom bar: Full-width chat input + Mute + End Call (X) together on the right */}
       <div
-        className="mx-auto w-full max-w-[640px] shrink-0 border-t border-white/15 bg-black px-3 pt-2.5"
-        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 12px)' }}
+        className="w-full shrink-0 bg-black px-3.5 pt-2"
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 14px)' }}
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (draft.trim()) void submitTurn(draft);
           }}
-          className="flex items-center gap-2"
+          data-testid="voice-call-bottom-bar"
+          className="mx-auto flex w-full max-w-[640px] items-center gap-2"
         >
-          <button
-            type="button"
-            onClick={handleToggleMic}
-            aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
-            data-testid="voice-call-mic-btn"
-            className={`flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border transition-colors ${
-              micMuted
-                ? 'border-white/25 bg-white/10 text-white'
-                : 'border-white bg-white text-black'
-            }`}
-          >
-            {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          </button>
+          <div className="relative flex min-w-0 flex-1 items-center rounded-full border border-white/15 bg-white/[0.08] pr-1.5 focus-within:border-white/35">
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Message..."
+              aria-label="Type message during voice call"
+              data-testid="voice-call-chat-input"
+              className="min-h-[46px] min-w-0 flex-1 bg-transparent pl-4 pr-2 text-[15px] text-white placeholder:text-white/40 focus:outline-none select-text"
+            />
+            {draft.trim().length > 0 && (
+              <button
+                type="submit"
+                aria-label="Send message"
+                data-testid="voice-call-send-btn"
+                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-90"
+              >
+                <ArrowUp className="h-4 w-4 stroke-[2.4]" />
+              </button>
+            )}
+          </div>
 
-          <input
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Type while talking..."
-            aria-label="Type message during voice call"
-            data-testid="voice-call-chat-input"
-            className="min-h-[44px] min-w-0 flex-1 rounded-full border border-white/25 bg-white/10 px-4 text-[14px] text-white placeholder:text-white/45 focus:border-white focus:outline-none"
-          />
+          <div data-testid="voice-call-controls" className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleMic}
+              aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+              data-testid="voice-call-mic-btn"
+              className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border transition-colors ${
+                micMuted
+                  ? 'border-white/15 bg-white/[0.14] text-white'
+                  : 'border-white/20 bg-white/[0.09] text-white hover:bg-white/[0.15]'
+              }`}
+            >
+              {micMuted ? (
+                <MicOff className="h-[19px] w-[19px]" />
+              ) : (
+                <Mic className="h-[19px] w-[19px]" />
+              )}
+            </button>
 
-          <button
-            type="submit"
-            disabled={!draft.trim()}
-            aria-label="Send message"
-            data-testid="voice-call-send-btn"
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity disabled:opacity-35"
-          >
-            <ArrowUp className="h-4 w-4 stroke-[2.5]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              abortRef.current?.abort();
-              stopRecognition();
-              stopSpeech();
-              onClose();
-            }}
-            aria-label="End voice call"
-            data-testid="voice-call-end-btn"
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border border-white/30 bg-white/15 text-white transition-colors hover:bg-white hover:text-black"
-          >
-            <PhoneOff className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                abortRef.current?.abort();
+                teardownMicPipeline();
+                stopSpeech();
+                onClose();
+              }}
+              aria-label="End voice call"
+              data-testid="voice-call-end-btn"
+              className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-90"
+            >
+              <X className="h-[20px] w-[20px] stroke-[2.2]" />
+            </button>
+          </div>
         </form>
       </div>
     </div>

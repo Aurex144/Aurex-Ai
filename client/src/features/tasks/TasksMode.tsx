@@ -52,7 +52,7 @@ export const TasksContextIsland: React.FC<TasksContextIslandProps> = ({
   return (
     <div
       className={`pointer-events-none fixed left-0 right-0 z-20 flex justify-center px-2 transition-[left] duration-[250ms] ease-out sm:px-3 ${
-        sidebarOpen ? 'lg:left-[332px]' : ''
+        sidebarOpen ? 'lg:left-[308px]' : ''
       }`}
       style={{ top: 'calc(env(safe-area-inset-top) + 60px)' }}
     >
@@ -156,7 +156,7 @@ export const TasksEmptyState: React.FC<TasksEmptyStateProps> = ({
       <h1
         data-testid="tasks-empty-headline"
         className="mt-3 max-w-md text-[22px] font-semibold leading-[1.25] tracking-tight text-[var(--text)]"
-        style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
+        style={{ textWrap: 'balance' }}
       >
         What should I remember or make?
       </h1>
@@ -475,7 +475,7 @@ export const TasksCatchUpBanner: React.FC<TasksCatchUpBannerProps> = ({
     role="status"
     data-testid="tasks-catchup-banner"
     className={`pointer-events-none fixed left-0 right-0 z-[45] flex justify-center px-3 transition-[left] duration-[250ms] ease-out ${
-      sidebarOpen ? 'lg:left-[332px]' : ''
+      sidebarOpen ? 'lg:left-[308px]' : ''
     }`}
     style={{ top: 'calc(env(safe-area-inset-top) + 108px)' }}
   >

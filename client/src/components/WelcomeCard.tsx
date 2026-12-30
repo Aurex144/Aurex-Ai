@@ -49,7 +49,6 @@ export const WelcomeCard: React.FC<WelcomeCardProps> = ({ onStart }) => {
           <h2
             id="aurex-welcome-title"
             className="mt-3.5 text-[20px] font-semibold leading-snug text-[var(--text)]"
-            style={{ fontFamily: 'var(--font-display)' }}
           >
             Welcome to AUREX
           </h2>
@@ -59,7 +58,7 @@ export const WelcomeCard: React.FC<WelcomeCardProps> = ({ onStart }) => {
           </p>
 
           <ul className="mt-3 space-y-1.5 text-[13px] leading-snug text-[var(--text)]">
-            <li>• Tap the top mode menu or sidebar to switch between Chat, Homework, Classwork, Image, Video, Animate, and Tasks.</li>
+            <li>• Tap the + menu in the message bar for photos, camera, files, images, and tools.</li>
             <li>• Tap the Voice Call icon in the message bar for a live black-and-white voice chat.</li>
             <li>• Never share your phone number, password, or private details.</li>
           </ul>

@@ -1,5 +1,8 @@
 import {
   ChevronDown,
+  Download,
+  FileText,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -78,7 +81,7 @@ export const AnimateContextIsland: React.FC<AnimateContextIslandProps> = ({
   return (
     <div
       className={`pointer-events-none fixed left-0 right-0 z-20 flex justify-center px-2 transition-[left] duration-[250ms] ease-out sm:px-3 ${
-        sidebarOpen ? 'lg:left-[332px]' : ''
+        sidebarOpen ? 'lg:left-[308px]' : ''
       }`}
       style={{ top: 'calc(env(safe-area-inset-top) + 60px)' }}
     >
@@ -161,7 +164,7 @@ export const AnimateContextIsland: React.FC<AnimateContextIslandProps> = ({
                           : 'border-[var(--glass-stroke)] bg-[var(--surface-card)] text-[var(--text)] hover:bg-[var(--surface-2)]'
                       }`}
                     >
-                      {q === 'fast' ? t.videoQualityFast : t.videoQualityBest}
+                      {q === 'fast' ? t.videoQualityFast : 'Max Ultra'}
                     </button>
                   );
                 })}
@@ -244,7 +247,6 @@ export const AnimateEmptyState: React.FC<AnimateEmptyStateProps> = ({ t, onSelec
       className="island-enter mt-3 max-w-md text-[22px] font-semibold leading-[1.25] tracking-tight text-[var(--text)]"
       style={
         {
-          fontFamily: 'var(--font-display)',
           textWrap: 'balance',
           '--enter-delay': '60ms',
         } as React.CSSProperties
@@ -260,23 +262,23 @@ export const AnimateEmptyState: React.FC<AnimateEmptyStateProps> = ({ t, onSelec
       {t.animateImprovesNote}
     </p>
 
-    <div className="mt-3.5 grid w-full max-w-[540px] grid-cols-2 gap-2">
+    <div className="mt-3.5 grid w-full max-w-[540px] grid-cols-1 gap-2 sm:grid-cols-2">
       {t.animateSuggestions.map((label, idx) => (
         <div
           key={label}
-          className="island-enter"
+          className="island-enter last:odd:sm:col-span-2"
           style={{ '--enter-delay': `${140 + idx * 50}ms` } as React.CSSProperties}
         >
           <div className="island-bob-panel h-full" data-float-seed={String((idx + 8) % 12)}>
             <button
               type="button"
               onClick={() => onSelectPrompt(label)}
-              className="glass-lite-2 island-interactive flex h-full min-h-[52px] w-full items-start gap-2 rounded-[14px] px-2.5 py-2 text-left text-[13px] font-medium leading-[1.3] text-[var(--text)]"
+              className="glass-lite-2 island-interactive flex h-full min-h-[48px] w-full items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-[13px] font-medium leading-[1.35] text-[var(--text)]"
             >
-              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
                 <Sparkles className="h-3.5 w-3.5" />
               </span>
-              <span className="line-clamp-2">{label}</span>
+              <span>{label}</span>
             </button>
           </div>
         </div>
@@ -290,29 +292,39 @@ export const AnimateProgressCard: React.FC<{
   onCancel: () => void;
 }> = ({ progress, onCancel }) => {
   if (!progress.active) return null;
+  const pct = Math.max(8, Math.min(100, Math.round(progress.percent || 15)));
   return (
-    <div className="mx-auto w-full max-w-[640px] px-3 pb-3">
-      <div className="glass glass-2 flex items-center justify-between gap-3 rounded-[18px] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[var(--primary)]" />
-          <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-semibold text-[var(--text)]">
-              {progress.label || 'Preparing animation…'}
-            </div>
-            <div className="text-[11.5px] text-[var(--muted)]">
-              AUREX improves its styles over time
+    <div className="mx-auto w-full max-w-[640px] px-3 pb-3" data-testid="animate-progress-card">
+      <div className="glass glass-2 rounded-[18px] px-4 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[var(--primary)]" />
+            <div className="min-w-0">
+              <div className="truncate text-[13.5px] font-semibold text-[var(--text)]">
+                {progress.label || 'Creating 2D animation…'}
+              </div>
+              <div className="text-[11.5px] text-[var(--muted)]">
+                Keeps running in the background if you switch chats
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Cancel animation"
+            data-testid="animate-cancel-btn"
+            className="island-interactive flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-[12.5px] font-medium text-[var(--text)]"
+          >
+            <Square className="h-3 w-3 fill-current" />
+            <span>Stop</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onCancel}
-          aria-label="Cancel animation"
-          className="island-interactive flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-4 text-[13px] font-medium text-[var(--text)]"
-        >
-          <Square className="h-3 w-3 fill-current" />
-          <span>Stop</span>
-        </button>
+        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full bg-[var(--primary)] transition-[width] duration-500 ease-out"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
       </div>
     </div>
   );
@@ -321,11 +333,17 @@ export const AnimateProgressCard: React.FC<{
 export const AnimatePlayerCard: React.FC<{
   result: AnimateResultRecord;
   t: Translations;
-}> = ({ result, t }) => {
+  onNotify?: (msg: string, tone?: 'neutral' | 'error' | 'success') => void;
+}> = ({ result, t, onNotify }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timeRef = useRef(0);
   const [playing, setPlaying] = useState(true);
   const [uiTimeSec, setUiTimeSec] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportPct, setExportPct] = useState(0);
+  const [blueprint, setBlueprint] = useState<string | null>(null);
+  const [blueprintLoading, setBlueprintLoading] = useState(false);
+  const [showBlueprint, setShowBlueprint] = useState(false);
 
   const totalSec = Math.max(
     1,
@@ -410,8 +428,118 @@ export const AnimatePlayerCard: React.FC<{
     setPlaying(true);
   };
 
+  const handleDownloadVideo = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || exporting) return;
+    if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+      onNotify?.('Video export is not supported in this browser.', 'error');
+      return;
+    }
+
+    const wasPlaying = playing;
+    setPlaying(false);
+    setExporting(true);
+    setExportPct(0);
+
+    try {
+      const fps = 30;
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+          ? 'video/webm;codecs=vp8'
+          : 'video/webm';
+      const stream = canvas.captureStream(fps);
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_000_000 });
+      const chunks: Blob[] = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const done = new Promise<Blob>((resolve, reject) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+        recorder.onerror = () => reject(new Error('Recording failed'));
+      });
+
+      recorder.start();
+      const ctx = canvas.getContext('2d');
+      const totalFrames = Math.max(1, Math.ceil(totalSec * fps));
+      const frameMs = 1000 / fps;
+
+      for (let i = 0; i <= totalFrames; i++) {
+        const tSec = Math.min(totalSec, i / fps);
+        timeRef.current = tSec;
+        if (ctx) {
+          renderAnimateFrame(ctx, result.spec, tSec, canvas.width, canvas.height);
+        }
+        if (i % 6 === 0 || i === totalFrames) {
+          setExportPct(Math.round((i / totalFrames) * 100));
+        }
+        await new Promise((r) => window.setTimeout(r, frameMs));
+      }
+
+      recorder.stop();
+      const blob = await done;
+      stream.getTracks().forEach((track) => track.stop());
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeName =
+        (result.spec.title || 'aurex-2d-animation')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 48) || 'aurex-2d-animation';
+      a.href = url;
+      a.download = `${safeName}.webm`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+      setUiTimeSec(totalSec);
+      onNotify?.('2D animation video downloaded (.webm)!', 'success');
+    } catch {
+      onNotify?.('Could not export video right now. Please try again.', 'error');
+    } finally {
+      setExporting(false);
+      setExportPct(0);
+      if (wasPlaying) setPlaying(false);
+    }
+  };
+
+  const handleLoadBlueprint = async () => {
+    if (blueprint) {
+      setShowBlueprint((prev) => !prev);
+      return;
+    }
+    if (blueprintLoading) return;
+    setBlueprintLoading(true);
+    try {
+      const res = await fetch('/api/animate/blueprint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: result.prompt,
+          targetDurationSec: Math.round(totalSec),
+        }),
+      });
+      const data = (await res.json()) as { blueprint?: string; error?: string };
+      if (!res.ok || !data.blueprint) {
+        onNotify?.(data.error || 'Could not load direction plan.', 'error');
+        return;
+      }
+      setBlueprint(data.blueprint);
+      setShowBlueprint(true);
+    } catch {
+      onNotify?.('Could not load direction plan right now.', 'error');
+    } finally {
+      setBlueprintLoading(false);
+    }
+  };
+
   return (
-    <div className="mx-auto w-full max-w-[85%] pb-3 sm:max-w-[600px]">
+    <div className="mx-auto w-full max-w-[92%] pb-3 sm:max-w-[640px]">
       <div className="glass glass-2 overflow-hidden rounded-[18px] p-2.5">
         <div className="overflow-hidden rounded-[12px] border border-[var(--glass-stroke)] bg-black">
           <canvas
@@ -427,8 +555,9 @@ export const AnimatePlayerCard: React.FC<{
           <button
             type="button"
             onClick={handleTogglePlay}
+            disabled={exporting}
             aria-label={playing ? 'Pause animation' : 'Play animation'}
-            className="island-interactive flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)]"
+            className="island-interactive flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)] disabled:opacity-60"
           >
             {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
           </button>
@@ -438,6 +567,7 @@ export const AnimatePlayerCard: React.FC<{
             min={0}
             max={totalSec}
             step={0.05}
+            disabled={exporting}
             value={Math.min(totalSec, uiTimeSec)}
             onChange={(e) => {
               const next = Number(e.target.value);
@@ -448,24 +578,62 @@ export const AnimatePlayerCard: React.FC<{
             className="h-5 flex-1 cursor-pointer accent-[var(--primary)]"
           />
 
-          <span className="min-w-[40px] text-right text-[12px] font-medium tabular-nums text-[var(--muted)]">
+          <span className="min-w-[44px] text-right text-[12px] font-medium tabular-nums text-[var(--muted)]">
             {uiTimeSec.toFixed(0)}s/{Math.round(totalSec)}s
           </span>
 
           <button
             type="button"
             onClick={handleReplay}
+            disabled={exporting}
             aria-label="Replay animation"
-            className="island-interactive flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full border border-[var(--glass-stroke)] bg-[var(--surface-2)] text-[var(--text)]"
+            className="island-interactive flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border border-[var(--glass-stroke)] bg-[var(--surface-2)] text-[var(--text)] disabled:opacity-60"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 px-0.5 text-[12px] text-[var(--muted)]">
-          <span className="truncate font-medium text-[var(--text)]">{result.spec.title}</span>
-          <span className="hidden shrink-0 sm:inline">{t.animateImprovesNote}</span>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--glass-stroke)] pt-2.5 px-0.5">
+          <span className="min-w-0 truncate text-[12.5px] font-semibold text-[var(--text)]">
+            {result.spec.title}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleLoadBlueprint()}
+              disabled={blueprintLoading}
+              data-testid="animate-blueprint-btn"
+              className="island-interactive inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--glass-stroke)] bg-[var(--surface-2)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--surface-3)] disabled:opacity-60"
+            >
+              {blueprintLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5" />
+              )}
+              <span>{showBlueprint ? 'Hide Plan' : 'Direction Plan'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadVideo()}
+              disabled={exporting}
+              data-testid="animate-download-video-btn"
+              className="island-interactive inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--primary)] px-3.5 text-[12px] font-semibold text-[var(--primary-fg)] hover:opacity-95 disabled:opacity-70"
+            >
+              {exporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>{exporting ? `Saving ${exportPct}%` : 'Download Video'}</span>
+            </button>
+          </div>
         </div>
+
+        {showBlueprint && blueprint && (
+          <div className="mt-2.5 max-h-[260px] overflow-y-auto rounded-[12px] border border-[var(--glass-stroke)] bg-black/35 p-3 text-left text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--text)]/90">
+            {blueprint}
+          </div>
+        )}
       </div>
     </div>
   );

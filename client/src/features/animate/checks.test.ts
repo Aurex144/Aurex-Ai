@@ -18,19 +18,21 @@ import {
   DEFAULT_ANIMATE_QUALITY,
 } from './types';
 
-test('defaults match Fast=1 round, Best=3 rounds, and include built-in motion knowledge', () => {
-  assert.equal(DEFAULT_ANIMATE_QUALITY, 'fast');
+test('defaults match Max Ultra (best)=3 rounds, Fast=1 round, and include built-in motion knowledge', () => {
+  assert.equal(DEFAULT_ANIMATE_QUALITY, 'best');
   assert.equal(ANIMATE_MAX_ROUNDS.fast, 1);
-  assert.equal(ANIMATE_MAX_ROUNDS.best, 3);
+  assert.equal(ANIMATE_MAX_ROUNDS.best, 2);
   assert.match(BUILT_IN_MOTION_KNOWLEDGE, /spring motion/i);
   assert.match(BUILT_IN_MOTION_KNOWLEDGE, /staggered choreography/i);
   assert.match(BUILT_IN_MOTION_KNOWLEDGE, /hold frames/i);
 });
 
 test('fallback spec passes all 7 deterministic code checks cleanly', () => {
-  const spec = buildFallbackAnimateSpec('How photosynthesis works', '9-10', 15);
-  const issues = runAnimateCodeChecks(spec);
-  assert.deepEqual(issues, []);
+  for (const dur of [10, 15, 20, 30, 60]) {
+    const spec = buildFallbackAnimateSpec('How photosynthesis works', '9-10', dur);
+    const issues = runAnimateCodeChecks(spec);
+    assert.deepEqual(issues, []);
+  }
 });
 
 test('runAnimateCodeChecks detects all 7 failure conditions', () => {

@@ -11,6 +11,7 @@ import { connectorsRouter } from './routes/connectors.ts';
 import { imageRouter } from './routes/image.ts';
 import { intelligenceRouter } from './routes/intelligence.ts';
 import { tasksRouter } from './routes/tasks.ts';
+import { transcribeRouter } from './routes/transcribe.ts';
 import { ttsRouter } from './routes/tts.ts';
 import { usageRouter } from './routes/usage.ts';
 
@@ -45,6 +46,7 @@ async function startServer() {
   app.use('/api/image', imageRouter);
   app.use('/api/intelligence', intelligenceRouter);
   app.use('/api/tasks', tasksRouter);
+  app.use('/api/transcribe', transcribeRouter);
   app.use('/api/usage', usageRouter);
   app.use('/api/tts', ttsRouter);
 
@@ -54,7 +56,7 @@ async function startServer() {
       configFile: path.resolve(rootDir, 'vite.config.ts'),
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
+        hmr: process.env.DISABLE_HMR === 'false',
       },
       appType: 'spa',
     });

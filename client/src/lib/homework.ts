@@ -1,4 +1,4 @@
-export type ChatMode = 'chat' | 'homework' | 'classwork' | 'image' | 'tasks';
+export type ChatMode = 'chat' | 'homework' | 'classwork' | 'image' | 'animate' | 'tasks';
 export type HomeworkLevel = '5-8' | '9-10' | '11-12' | 'college';
 export type HomeworkStyle = 'full' | 'hint';
 export type HomeworkSubjectId =
