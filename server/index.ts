@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME } from '../config/limits.ts';
-import { warmGreetingTtsCache } from './lib/gemini.ts';
+import { hasConfiguredGeminiKey, warmGreetingTtsCache } from './lib/gemini.ts';
 import { animateRouter } from './routes/animate.ts';
 import { chatRouter } from './routes/chat.ts';
 import { connectorsRouter } from './routes/connectors.ts';
@@ -37,7 +37,11 @@ async function startServer() {
   app.use(express.json({ limit: '20mb' }));
 
   app.get('/healthz', (_req, res) => {
-    res.status(200).json({ ok: true, app: APP_NAME });
+    res.status(200).json({
+      ok: true,
+      app: APP_NAME,
+      geminiConfigured: hasConfiguredGeminiKey(),
+    });
   });
 
   app.use('/api/animate', animateRouter);

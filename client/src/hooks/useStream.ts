@@ -140,7 +140,10 @@ export function useStream() {
       });
 
       if (!response.ok) {
-        let errorMessage = `Request failed (${response.status})`;
+        let errorMessage =
+          response.status === 404
+            ? 'Chat server (/api/chat) was not found. Make sure AUREX is deployed as a Node.js web service, not a static site.'
+            : `Request failed (${response.status})`;
         try {
           const errJson = (await response.json()) as { error?: string };
           if (errJson.error) errorMessage = errJson.error;

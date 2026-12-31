@@ -74,11 +74,45 @@ export interface IntelligenceContextInput {
   voiceCall?: boolean;
 }
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+export function hasConfiguredGeminiKey(): boolean {
+  const key = process.env.GEMINI_API_KEY?.trim() ?? '';
+  return key.length > 0 && key !== 'MY_GEMINI_API_KEY';
+}
+
+function createMissingKeyError(): Error & { status: number; code: string } {
+  const err = new Error('GEMINI_API_KEY is not configured on the server.') as Error & {
+    status: number;
+    code: string;
+  };
+  err.status = 503;
+  err.code = 'SERVER_KEY_MISSING';
+  return err;
+}
+
+export function isInvalidGeminiKeyError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { status?: number; code?: number | string; message?: string };
+  const msg = String(e.message || '');
+  if (/API_KEY_INVALID|API key not valid|API key expired|invalid api key|PERMISSION_DENIED.*key/i.test(msg)) {
+    return true;
   }
+  return (e.status === 401 || e.status === 403) && /key|auth|credential/i.test(msg);
+}
+
+export function isMissingGeminiKeyError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === 'SERVER_KEY_MISSING' ||
+    /GEMINI_API_KEY is not configured/i.test(String(e.message || ''))
+  );
+}
+
+function getGeminiClient(): GoogleGenAI {
+  if (!hasConfiguredGeminiKey()) {
+    throw createMissingKeyError();
+  }
+  const apiKey = process.env.GEMINI_API_KEY!.trim();
   if (!cachedClient) {
     cachedClient = new GoogleGenAI({
       apiKey,
@@ -89,10 +123,10 @@ function getGeminiClient(): GoogleGenAI {
 }
 
 function getAudioGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  if (!hasConfiguredGeminiKey()) {
+    throw createMissingKeyError();
   }
+  const apiKey = process.env.GEMINI_API_KEY!.trim();
   if (!cachedAudioClient) {
     // Gemini TTS models require v1beta
     cachedAudioClient = new GoogleGenAI({
@@ -947,10 +981,10 @@ export async function synthesizeSpeechWav(text: string, lang = 'en-US'): Promise
     throw createTtsRateLimitError(waitMs);
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  if (!hasConfiguredGeminiKey()) {
+    throw createMissingKeyError();
   }
+  const apiKey = process.env.GEMINI_API_KEY!.trim();
   const audioAi = getAudioGeminiClient();
   let lastErr: unknown = null;
   let sawRateLimit = false;
@@ -1051,6 +1085,9 @@ export async function synthesizeSpeechWav(text: string, lang = 'en-US'): Promise
       return wavBuffer;
     } catch (err) {
       lastErr = err;
+      if (isMissingGeminiKeyError(err) || isInvalidGeminiKeyError(err)) {
+        throw err;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       if (isTtsRateLimitError(err)) {
         sawRateLimit = true;

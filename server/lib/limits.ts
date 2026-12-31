@@ -246,6 +246,8 @@ export function getFriendlyServerError(
     | 'INPUT_TOO_LONG'
     | 'INVALID_MESSAGES'
     | 'TIMEOUT'
+    | 'SERVER_KEY_MISSING'
+    | 'INVALID_API_KEY'
     | 'UPSTREAM_ERROR',
 ): string {
   const messages: Record<SupportedLang, Record<typeof code, string>> = {
@@ -259,6 +261,8 @@ export function getFriendlyServerError(
       INPUT_TOO_LONG: `Message is too long. Please keep it under ${MAX_INPUT_CHARS} characters.`,
       INVALID_MESSAGES: 'Please enter a valid message before sending.',
       TIMEOUT: 'The response took too long and timed out. Please try again.',
+      SERVER_KEY_MISSING: 'Server setup incomplete: add GEMINI_API_KEY in your hosting Environment Variables and redeploy.',
+      INVALID_API_KEY: 'Your GEMINI_API_KEY was rejected by Google. Check the key in your hosting Environment Variables.',
       UPSTREAM_ERROR: 'Something went wrong while generating a reply. Please try again.',
     },
     hi: {
@@ -271,6 +275,8 @@ export function getFriendlyServerError(
       INPUT_TOO_LONG: `संदेश बहुत लंबा है। कृपया इसे ${MAX_INPUT_CHARS} अक्षरों से कम रखें।`,
       INVALID_MESSAGES: 'भेजने से पहले कृपया एक मान्य संदेश लिखें।',
       TIMEOUT: 'उत्तर आने में बहुत समय लग गया। कृपया फिर से प्रयास करें।',
+      SERVER_KEY_MISSING: 'सर्वर सेटअप अधूरा है: अपनी होस्टिंग के Environment Variables में GEMINI_API_KEY जोड़कर दोबारा deploy करें।',
+      INVALID_API_KEY: 'आपकी GEMINI_API_KEY Google ने अस्वीकार कर दी। कृपया होस्टिंग सेटिंग्स में सही key डालें।',
       UPSTREAM_ERROR: 'उत्तर बनाते समय कोई समस्या आई। कृपया पुनः प्रयास करें।',
     },
     ne: {
@@ -283,6 +289,8 @@ export function getFriendlyServerError(
       INPUT_TOO_LONG: `सन्देश धेरै लामो भयो। कृपया ${MAX_INPUT_CHARS} अक्षरभित्र राख्नुहोस्।`,
       INVALID_MESSAGES: 'पठाउनु अघि कृपया मान्य सन्देश लेख्नुहोस्।',
       TIMEOUT: 'जवाफ आउन धेरै समय लाग्यो। कृपया फेरि प्रयास गर्नुहोस्।',
+      SERVER_KEY_MISSING: 'सर्भर सेटअप अपूर्ण छ: होस्टिङको Environment Variables मा GEMINI_API_KEY थपेर फेरि deploy गर्नुहोस्।',
+      INVALID_API_KEY: 'तपाईंको GEMINI_API_KEY Google ले अस्वीकार गर्‍यो। कृपया होस्टिङ सेटिङ्स जाँच गर्नुहोस्।',
       UPSTREAM_ERROR: 'जवाफ तयार गर्दा समस्या आयो। कृपया फेरि प्रयास गर्नुहोस्।',
     },
   };

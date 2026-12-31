@@ -1,5 +1,9 @@
 import { Router } from 'express';
-import { synthesizeSpeechWav } from '../lib/gemini.ts';
+import {
+  isInvalidGeminiKeyError,
+  isMissingGeminiKeyError,
+  synthesizeSpeechWav,
+} from '../lib/gemini.ts';
 
 export const ttsRouter = Router();
 
@@ -32,6 +36,20 @@ ttsRouter.get('/', async (req, res) => {
       res.status(429).json({
         error: msg || 'Gemini voice quota reached right now. Please try again later.',
         retryAfterMs,
+      });
+      return;
+    }
+    if (isMissingGeminiKeyError(err)) {
+      res.status(503).json({
+        error: 'Gemini voice is unavailable until GEMINI_API_KEY is set on the server.',
+        code: 'SERVER_KEY_MISSING',
+      });
+      return;
+    }
+    if (isInvalidGeminiKeyError(err)) {
+      res.status(502).json({
+        error: 'Gemini voice key was rejected by Google. Check GEMINI_API_KEY in hosting settings.',
+        code: 'INVALID_API_KEY',
       });
       return;
     }

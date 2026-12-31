@@ -16,6 +16,7 @@ export interface AurexAuthModalProps {
 
 function getFriendlyAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code ?? '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Email or password did not match. Please try again.';
   }
@@ -31,8 +32,29 @@ function getFriendlyAuthError(err: unknown): string {
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return '';
   }
+  if (code === 'auth/unauthorized-domain') {
+    return `Google Sign-In isn't authorized for ${host} yet. Add ${host} in Firebase Console → Authentication → Settings → Authorized domains, or sign in with Email below.`;
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked. Allow popups for this site and try again, or use Email below.';
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return "Google Sign-In popup isn't supported inside this app window. Open AUREX in Chrome or use Email below.";
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return 'Browser storage is blocked. Enable cookies/storage or open AUREX in Chrome.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error during sign-in. Check your internet connection and try again.';
+  }
+  if (code === 'auth/internal-error') {
+    return `Google Sign-In hit a configuration error. Check that ${host} is authorized in Firebase Auth, or use Email below.`;
+  }
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a moment and try again.';
+  }
+  if (code) {
+    return `Could not complete sign-in (${code}). Please try again or use Email below.`;
   }
   return 'Could not complete sign-in right now. Please try again.';
 }

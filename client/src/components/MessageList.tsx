@@ -26,6 +26,7 @@ interface MessageListProps {
   onAutoSmoothMode: () => void;
   onStopImageGen?: () => void;
   onRegenerateImage?: (record: ImageRecord) => void;
+  onAudioError?: (reason: string) => void;
   showFullPrompt?: boolean;
 }
 
@@ -53,6 +54,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   onAutoSmoothMode,
   onStopImageGen,
   onRegenerateImage,
+  onAudioError,
   showFullPrompt = false,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -122,14 +124,17 @@ export const MessageList: React.FC<MessageListProps> = ({
       const started = speak(speechText, SPEECH_LANG_MAP[lang] ?? 'en-US', {
         onStart: () => setPlayingMessageId(msg.id),
         onEnd: () => setPlayingMessageId((curr) => (curr === msg.id ? null : curr)),
-        onError: () => setPlayingMessageId((curr) => (curr === msg.id ? null : curr)),
+        onError: (reason) => {
+          setPlayingMessageId((curr) => (curr === msg.id ? null : curr));
+          if (reason) onAudioError?.(reason);
+        },
       });
 
       if (started) {
         setPlayingMessageId(msg.id);
       }
     },
-    [lang, playingMessageId],
+    [lang, onAudioError, playingMessageId],
   );
 
   const checkScroll = useCallback(() => {

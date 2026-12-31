@@ -4,7 +4,12 @@ import { REQUEST_TIMEOUT_MS } from '../../config/limits.ts';
 import { orchestrateChatTurn } from '../intelligence/orchestrator.ts';
 import { getModePolicy, normalizeIntelligenceMode } from '../intelligence/modes.ts';
 import { isAnimationRequest } from '../lib/animationDirector.ts';
-import type { IntelligenceContextInput, LiveMode } from '../lib/gemini.ts';
+import {
+  isInvalidGeminiKeyError,
+  isMissingGeminiKeyError,
+  type IntelligenceContextInput,
+  type LiveMode,
+} from '../lib/gemini.ts';
 import {
   getFriendlyServerError,
   rateLimiter,
@@ -296,8 +301,11 @@ chatRouter.post('/', async (req, res) => {
       return;
     }
 
+    // Skip pointless recovery retries when the server Gemini API key is missing or rejected.
+    const isKeyConfigError = isMissingGeminiKeyError(err) || isInvalidGeminiKeyError(err);
+
     // Automatic lightweight recovery pass if a heavy/Max Ultra call failed before emitting any tokens
-    if (!anyDeltaEmitted && !timedOut && !abortController.signal.aborted && !res.writableEnded) {
+    if (!isKeyConfigError && !anyDeltaEmitted && !timedOut && !abortController.signal.aborted && !res.writableEnded) {
       try {
         if (!emittedToolLabel || effectiveIntelligenceMode !== 'fast') {
           res.write(
@@ -355,9 +363,13 @@ chatRouter.post('/', async (req, res) => {
 
     const code = timedOut
       ? 'TIMEOUT'
-      : isQuotaOrRateError(err)
-        ? 'QUOTA'
-        : 'UPSTREAM_ERROR';
+      : isMissingGeminiKeyError(err)
+        ? 'SERVER_KEY_MISSING'
+        : isInvalidGeminiKeyError(err)
+          ? 'INVALID_API_KEY'
+          : isQuotaOrRateError(err)
+            ? 'QUOTA'
+            : 'UPSTREAM_ERROR';
 
     console.error('[chat] Stream error:', err);
     if (!res.writableEnded) {

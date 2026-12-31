@@ -2165,6 +2165,7 @@ export default function App() {
             onAutoSmoothMode={handleAutoSmoothMode}
             onStopImageGen={stopImageGen}
             onRegenerateImage={(rec) => void handleRegenerateImage(rec)}
+            onAudioError={(reason) => showToast(reason, { tone: 'error', durationMs: 4500 })}
             showFullPrompt={showFullPrompt}
           />
         )}
