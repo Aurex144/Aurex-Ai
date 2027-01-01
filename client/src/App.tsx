@@ -115,11 +115,13 @@ import {
   type EffectsLevel,
 } from './lib/effects';
 import {
-  signInWithGoogle,
+  completeGoogleRedirectIfPending,
+  signInWithGoogleFlow,
   signOutFirebase,
   subscribeToAuth,
   testConnection,
 } from './lib/firebase';
+import { getFriendlyFirebaseAuthError } from './lib/googleIdentity';
 import {
   ensureCloudUserProfile,
   updateCloudUserPreferences,
@@ -540,6 +542,20 @@ export default function App() {
   // Verify Firestore connectivity on mount and subscribe to Firebase Auth
   useEffect(() => {
     void testConnection();
+    void completeGoogleRedirectIfPending().then(({ user, error }) => {
+      if (user) {
+        const firstName = (user.displayName || '').trim().split(/\s+/)[0];
+        showToast(
+          firstName ? `Welcome, ${firstName}. You're signed in.` : "Welcome! You're signed in.",
+          { tone: 'success', durationMs: 3600 },
+        );
+      } else if (error) {
+        const msg = getFriendlyFirebaseAuthError(error);
+        if (msg) {
+          showToast(msg, { tone: 'error', durationMs: 4500 });
+        }
+      }
+    });
     const unsubscribe = subscribeToAuth((user) => {
       setFirebaseUser(user);
       setAuthReady(true);
@@ -549,7 +565,7 @@ export default function App() {
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [showToast]);
 
   // Ensure cloud user profile exists and hydrate preferences once per signed-in session
   useEffect(() => {
@@ -683,16 +699,23 @@ export default function App() {
     if (authBusy) return;
     setAuthBusy(true);
     try {
-      await signInWithGoogle();
+      const outcome = await signInWithGoogleFlow({ allowRedirectFallback: true });
+      if (outcome.user) {
+        const firstName = (outcome.user.displayName || '').trim().split(/\s+/)[0];
+        showToast(
+          firstName ? `Welcome, ${firstName}. You're signed in.` : "Welcome! You're signed in.",
+          { tone: 'success', durationMs: 3600 },
+        );
+      }
     } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        showToast(t.signInError, { tone: 'error', durationMs: 4200 });
+      const msg = getFriendlyFirebaseAuthError(err);
+      if (msg) {
+        showToast(msg, { tone: 'error', durationMs: 4500 });
       }
     } finally {
       setAuthBusy(false);
     }
-  }, [authBusy, showToast, t.signInError]);
+  }, [authBusy, showToast]);
 
   const handleSignOut = useCallback(async () => {
     if (authBusy) return;

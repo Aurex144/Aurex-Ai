@@ -2,6 +2,7 @@ import type { FirebaseApp } from 'firebase/app';
 import type { Auth, Unsubscribe, User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../../firebase-applet-config.json';
+import { resolveGoogleAuthFallbackAction } from './googleIdentity';
 
 let appPromise: Promise<FirebaseApp> | null = null;
 let dbPromise: Promise<Firestore> | null = null;
@@ -130,12 +131,77 @@ export function subscribeToAuth(callback: (user: User | null) => void): Unsubscr
   };
 }
 
-export async function signInWithGoogle(): Promise<User> {
+export function getGoogleOAuthClientId(): string {
+  return typeof firebaseConfig.oAuthClientId === 'string'
+    ? firebaseConfig.oAuthClientId.trim()
+    : '';
+}
+
+export interface GoogleSignInFlowResult {
+  user: User | null;
+  redirected: boolean;
+  cancelled: boolean;
+}
+
+let redirectResultPromise: Promise<{ user: User | null; error: unknown | null }> | null = null;
+
+export function completeGoogleRedirectIfPending(): Promise<{
+  user: User | null;
+  error: unknown | null;
+}> {
+  if (redirectResultPromise) return redirectResultPromise;
+  redirectResultPromise = (async () => {
+    try {
+      const { auth, authMod } = await getFirebaseAuth();
+      const result = await authMod.getRedirectResult(auth);
+      return { user: result?.user ?? null, error: null };
+    } catch (err) {
+      return { user: null, error: err };
+    }
+  })();
+  return redirectResultPromise;
+}
+
+export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
+  const { auth, authMod } = await getFirebaseAuth();
+  const credential = authMod.GoogleAuthProvider.credential(idToken);
+  const result = await authMod.signInWithCredential(auth, credential);
+  return result.user;
+}
+
+export async function signInWithGoogleFlow(options?: {
+  allowRedirectFallback?: boolean;
+}): Promise<GoogleSignInFlowResult> {
   const { auth, authMod } = await getFirebaseAuth();
   const provider = new authMod.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await authMod.signInWithPopup(auth, provider);
-  return result.user;
+  try {
+    const result = await authMod.signInWithPopup(auth, provider);
+    return { user: result.user, redirected: false, cancelled: false };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    const action = resolveGoogleAuthFallbackAction(code, {
+      alreadyTriedRedirect: options?.allowRedirectFallback === false,
+    });
+    if (action === 'cancelled') {
+      return { user: null, redirected: false, cancelled: true };
+    }
+    if (action === 'redirect') {
+      await authMod.signInWithRedirect(auth, provider);
+      return { user: null, redirected: true, cancelled: false };
+    }
+    throw err;
+  }
+}
+
+export async function signInWithGoogle(): Promise<User> {
+  const outcome = await signInWithGoogleFlow({ allowRedirectFallback: false });
+  if (!outcome.user) {
+    const cancelErr = new Error('Sign-in cancelled') as Error & { code: string };
+    cancelErr.code = 'auth/popup-closed-by-user';
+    throw cancelErr;
+  }
+  return outcome.user;
 }
 
 export async function signUpWithEmail(
