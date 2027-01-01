@@ -438,7 +438,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     }
   }, [transcribeAndSubmit]);
 
-  const startSilentMicPipeline = useCallback(async () => {
+  const startSilentMicPipeline = useCallback(async (isManualRetry = false) => {
     if (!activeRef.current) return;
     if (
       typeof navigator === 'undefined' ||
@@ -539,11 +539,24 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       };
 
       vadRafRef.current = requestAnimationFrame(loop);
-    } catch {
+    } catch (err) {
       if (!activeRef.current) return;
+      const errName = (err as { name?: string })?.name ?? '';
+      const errMsg = (err as { message?: string })?.message ?? '';
       setMicPermission('denied');
       setMicMuted(true);
       setPhase('muted');
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setErrorNote('No microphone was found on this device.');
+      } else if (errName === 'NotReadableError' || errName === 'AbortError') {
+        setErrorNote('Microphone is busy in another app. Close other voice apps and tap Allow.');
+      } else if (errName === 'SecurityError') {
+        setErrorNote('Microphone access is blocked by browser security policy.');
+      } else if (isManualRetry || /denied|permission/i.test(errMsg)) {
+        setErrorNote(
+          'Allow Microphone in Chrome site settings or Phone Settings → Apps → AUREX → Permissions, then tap Allow.',
+        );
+      }
     } finally {
       setMicRequesting(false);
     }
@@ -580,12 +593,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     setIsDraggingOrb(false);
     setPhase('listening');
 
-    const startTimer = window.setTimeout(() => {
-      void startSilentMicPipeline();
-    }, 150);
+    void startSilentMicPipeline(false);
 
     return () => {
-      window.clearTimeout(startTimer);
       activeRef.current = false;
       isSubmittingRef.current = false;
       isSpeakingRef.current = false;
@@ -611,7 +621,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   const handleToggleMic = () => {
     if (micPermission === 'denied' || (!micStreamRef.current && micPermission !== 'unsupported')) {
-      void startSilentMicPipeline();
+      void startSilentMicPipeline(true);
       return;
     }
     if (micMuted) {
@@ -859,14 +869,17 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                           : 'voice-orb-listen'
                         : 'opacity-45'
               }`}
-              style={
-                isActiveVoice && micLevel > 0.02
+              style={{
+                isolation: 'isolate',
+                clipPath: 'circle(50% at 50% 50%)',
+                WebkitMaskImage: 'radial-gradient(circle, white 100%, transparent 100%)',
+                ...(isActiveVoice && micLevel > 0.02
                   ? {
                       transform: `scale(${(1 + micLevel * 0.14).toFixed(3)})`,
                       boxShadow: `0 0 ${Math.round(58 + micLevel * 56)}px rgba(255,255,255,${(0.18 + micLevel * 0.28).toFixed(2)}), inset 0 0 ${Math.round(28 + micLevel * 18)}px rgba(255,255,255,${(0.24 + micLevel * 0.22).toFixed(2)})`,
                     }
-                  : undefined
-              }
+                  : {}),
+              }}
             >
               <div
                 aria-hidden="true"
@@ -910,7 +923,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               <span className="text-[12.5px] text-white/80">Microphone blocked</span>
               <button
                 type="button"
-                onClick={() => void startSilentMicPipeline()}
+                onClick={() => void startSilentMicPipeline(true)}
                 disabled={micRequesting}
                 data-testid="voice-call-allow-mic-btn"
                 className="flex min-h-[30px] items-center justify-center rounded-full bg-white px-3.5 text-[12px] font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-60"
