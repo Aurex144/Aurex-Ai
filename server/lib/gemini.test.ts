@@ -25,6 +25,14 @@ test('buildSystemInstruction guides users to "+" menu when liveMode is inactive'
   assert.match(prompt, /tap the "\+" button/i);
 });
 
+test('buildSystemInstruction credits Ammar when asked who created AUREX', () => {
+  const enPrompt = buildSystemInstruction('en', []);
+  const hiPrompt = buildSystemInstruction('hi', []);
+  assert.match(enPrompt, /Ammar created you/);
+  assert.match(hiPrompt, /Ammar created you/);
+  assert.match(enPrompt, /who made, created, built/i);
+});
+
 test('toInteractionSteps adds comparison markers for previous and current live frames', () => {
   const steps = toInteractionSteps(
     [{ role: 'user', content: 'Did I fix the error?' }],
